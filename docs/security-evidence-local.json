@@ -1,0 +1,95 @@
+{
+  "environment": "SQLite :memory: · HTTP nội bộ · cấu hình Origin HTTPS cho kiểm chứng cookie",
+  "results": [
+    {
+      "name": "SQL Injection",
+      "purpose": "Kiểm chứng tham số tìm kiếm được truyền như dữ liệu.",
+      "input": "Tên studio O'Reilly; đối chiếu tập kết quả tìm kiếm.",
+      "response": "HTTP 200; số kết quả 1; mã khớp true.",
+      "startedAt": "2026-12-10T10:29:34.088Z",
+      "durationMs": 2,
+      "result": "PASS"
+    },
+    {
+      "name": "Cross-Site Scripting (XSS)",
+      "purpose": "Kiểm chứng hàm render chung tạo văn bản trong DOM.",
+      "input": "Nhãn văn bản có dấu <, > và & của danh mục.",
+      "response": "Văn bản khớp true; số phần tử con 0.",
+      "startedAt": "2026-12-10T10:29:34.090Z",
+      "durationMs": 3,
+      "result": "PASS"
+    },
+    {
+      "name": "Cross-Site Request Forgery (CSRF)",
+      "purpose": "Thay đổi hồ sơ cần Origin đúng và mã CSRF.",
+      "input": "Tên hồ sơ mẫu; so sánh thiếu mã, Origin khác và yêu cầu hợp lệ.",
+      "response": "Thiếu mã 403; Origin khác 403; hợp lệ 200.",
+      "startedAt": "2026-12-10T10:29:34.092Z",
+      "durationMs": 4,
+      "result": "PASS"
+    },
+    {
+      "name": "Brute Force",
+      "purpose": "Kiểm chứng giới hạn của bộ đếm đăng nhập và thời điểm mở lại.",
+      "input": "Gọi bộ đếm nội bộ với 10 lượt và một lượt vượt ngưỡng.",
+      "response": "Lượt được nhận 10; vượt ngưỡng bị chặn true; hết cửa sổ được nhận true.",
+      "startedAt": "2026-12-10T10:29:34.097Z",
+      "durationMs": 0,
+      "result": "PASS"
+    },
+    {
+      "name": "Password Hashing",
+      "purpose": "Kiểm chứng hash có salt riêng và xác minh bằng scrypt.",
+      "input": "Hai tài khoản mẫu cùng mật khẩu tạo ngẫu nhiên trong RAM.",
+      "response": "Salt khác nhau true; xác minh thành công true; có lưu bản rõ false.",
+      "startedAt": "2026-12-10T10:29:34.097Z",
+      "durationMs": 153,
+      "result": "PASS"
+    },
+    {
+      "name": "Role-Based Access Control (RBAC)",
+      "purpose": "Kiểm chứng API quản trị yêu cầu đúng vai trò.",
+      "input": "Một yêu cầu không đăng nhập và một yêu cầu từ thành viên mẫu.",
+      "response": "Khách 401; thành viên 403.",
+      "startedAt": "2026-12-10T10:29:34.250Z",
+      "durationMs": 3,
+      "result": "PASS"
+    },
+    {
+      "name": "Session Security",
+      "purpose": "Kiểm chứng đăng xuất xóa hiệu lực phiên trên máy chủ.",
+      "input": "Tạo một phiên riêng, đăng xuất và kiểm tra lại trạng thái.",
+      "response": "Trước 200; đăng xuất 200; phiên sau đăng xuất 401.",
+      "startedAt": "2026-12-10T10:29:34.253Z",
+      "durationMs": 161,
+      "result": "PASS"
+    },
+    {
+      "name": "Cookie Security",
+      "purpose": "Kiểm chứng thuộc tính phiên ở cấu hình HTTPS.",
+      "input": "Chỉ đọc cờ Set-Cookie và header từ phản hồi của fixture.",
+      "response": "Path=/, HttpOnly, SameSite=Lax, Secure; __Host hợp lệ true; HSTS true; CSP true.",
+      "startedAt": "2026-12-10T10:29:34.414Z",
+      "durationMs": 0,
+      "result": "PASS"
+    },
+    {
+      "name": "Insecure Direct Object References (IDOR)",
+      "purpose": "Kiểm chứng API chỉ trả đơn cho chủ sở hữu.",
+      "input": "Tài khoản A đặt đơn COD mẫu; A và B truy vấn cùng mã đơn.",
+      "response": "Tạo đơn 200; chủ đơn 200; tài khoản khác 404.",
+      "startedAt": "2026-12-10T10:29:34.414Z",
+      "durationMs": 5,
+      "result": "PASS"
+    },
+    {
+      "name": "Input Validation",
+      "purpose": "Kiểm chứng API kiểm tra kiểu và phạm vi của số lượng.",
+      "input": "Giỏ mẫu với số lượng bằng 0 và một giỏ hợp lệ.",
+      "response": "Số lượng 0 trả 400; số lượng 1 trả 200.",
+      "startedAt": "2026-12-10T10:29:34.419Z",
+      "durationMs": 2,
+      "result": "PASS"
+    }
+  ]
+}

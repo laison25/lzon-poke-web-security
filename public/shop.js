@@ -1,3 +1,5 @@
+import { setText } from './dom-text.js';
+
 const main = document.querySelector('#main');
 const params = new URLSearchParams(location.search);
 const currency = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' });
@@ -18,7 +20,7 @@ try {
 
 function node(tag, content, className) {
   const element = document.createElement(tag);
-  if (content !== undefined) element.textContent = content;
+  if (content !== undefined) setText(element, content);
   if (className) element.className = className;
   return element;
 }

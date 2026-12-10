@@ -1,8 +1,10 @@
+import { setText } from './dom-text.js';
+
 const app = document.querySelector('#app');
 const $ = (selector) => document.querySelector(selector);
 const template = (name) => $(`#${name}-template`).content.cloneNode(true);
 const roleLabel = { admin: 'Quản trị viên', member: 'Thành viên' };
-const viewLabel = { users: 'Người dùng', audit: 'Nhật ký hoạt động', overview: 'Tổng quan',
+const viewLabel = { users: 'Người dùng', audit: 'Nhật ký hoạt động', checks: 'Kiểm chứng bảo mật', overview: 'Tổng quan',
   profile: 'Hồ sơ cá nhân', sessions: 'Phiên đăng nhập', activity: 'Lịch sử bảo mật', password: 'Đổi mật khẩu' };
 const eventLabel = {
   admin_created: 'Tạo quản trị viên', registered: 'Đăng ký tài khoản', login: 'Đăng nhập',
@@ -11,6 +13,7 @@ const eventLabel = {
   account_enabled: 'Mở khóa tài khoản', account_disabled: 'Khóa tài khoản', session_revoked: 'Kết thúc phiên khác',
   order_created: 'Đặt đơn hàng', payment_demo: 'Xác nhận thanh toán mô phỏng',
   product_updated: 'Cập nhật sản phẩm', order_status_updated: 'Cập nhật trạng thái đơn hàng',
+  security_checks: 'Chạy kiểm chứng bảo mật',
 };
 const date = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'medium' });
 const dateTime = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'medium', timeStyle: 'short' });
@@ -21,7 +24,7 @@ const initialMode = new URLSearchParams(location.search).get('mode') === 'regist
 
 function element(tag, content, className) {
   const node = document.createElement(tag);
-  if (content !== undefined) node.textContent = content;
+  if (content !== undefined) setText(node, content);
   if (className) node.className = className;
   return node;
 }
@@ -123,7 +126,7 @@ function initial(name) {
 
 function updateIdentity() {
   $('#identity-initial').textContent = initial(session.user.name);
-  $('#identity-name').textContent = session.user.name;
+  setText($('#identity-name'), session.user.name);
   $('#identity-role').textContent = roleLabel[session.user.role];
 }
 
@@ -140,7 +143,7 @@ function renderShell() {
   $('#shop-admin-link').hidden = !isAdmin;
   for (const button of document.querySelectorAll('[data-view]')) {
     const view = button.dataset.view;
-    button.hidden = !isAdmin && ['users', 'audit'].includes(view);
+    button.hidden = !isAdmin && ['users', 'audit', 'checks'].includes(view);
     button.addEventListener('click', () => showView(view));
   }
   $('#logout').addEventListener('click', async (event) => {
@@ -160,8 +163,56 @@ function renderShell() {
   showView(isAdmin ? 'users' : 'overview');
 }
 
-const renderView = { users: renderUsers, audit: renderAudit, overview: renderOverview,
+const renderView = { users: renderUsers, audit: renderAudit, checks: renderChecks, overview: renderOverview,
   profile: renderProfile, sessions: renderSessions, activity: renderActivity, password: renderPassword };
+
+function renderChecks(messageNode) {
+  const run = $('#run-checks');
+  const save = $('#save-checks');
+  const rows = $('#check-rows');
+  const table = $('#check-table');
+  const summary = $('#check-summary');
+  const environment = $('#check-environment');
+  const time = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'medium', timeZone: 'Asia/Ho_Chi_Minh' });
+  let report;
+  run.addEventListener('click', async () => {
+    run.disabled = true;
+    save.disabled = true;
+    table.hidden = true;
+    summary.textContent = 'Đang chạy kiểm chứng…';
+    notice(messageNode, '');
+    try {
+      report = await api('/api/admin/security-checks', { method: 'POST' });
+      if (!run.isConnected) return;
+      rows.replaceChildren();
+      for (const item of report.results) {
+        const row = rows.insertRow();
+        for (const value of [item.name, item.purpose, item.input, item.response, `${time.format(new Date(item.startedAt))} · ${item.durationMs} ms`]) {
+          setText(row.insertCell(), value);
+        }
+        row.insertCell().append(element('span', item.result, item.result === 'PASS' ? 'pill' : 'pill inactive'));
+      }
+      const passed = report.results.filter(({ result }) => result === 'PASS').length;
+      summary.textContent = `${passed} PASS · ${report.results.length - passed} FAIL`;
+      environment.textContent = `${report.environment}. Máy chủ hiện tại · ${report.configuration.database} · ${report.configuration.origin} · Secure Cookie ${report.configuration.secureCookie ? 'bật' : 'tắt'}.`;
+      table.hidden = false;
+      save.disabled = false;
+    } catch (error) {
+      summary.textContent = 'Chưa có kết quả cho lần chạy này.';
+      notice(messageNode, error.message, true);
+    } finally { run.disabled = false; }
+  });
+  save.addEventListener('click', () => {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }));
+    const link = element('a');
+    link.href = url;
+    link.download = 'kiem-chung-bao-mat.json';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+}
 
 function showView(view) {
   const area = $('#view');
@@ -173,6 +224,10 @@ function showView(view) {
   $('#section-label').textContent = viewLabel[view];
   notice(messageNode, '');
   area.replaceChildren(template(view));
+  area.classList.remove('view-enter');
+  // eslint-disable-next-line no-empty-function
+  void area.offsetHeight; // reflow để restart animation
+  area.classList.add('view-enter');
   area.querySelector('h1').focus();
   renderView[view](messageNode);
 }

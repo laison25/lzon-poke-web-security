@@ -13,10 +13,17 @@
 
   <template id="auth-template">
     <div class="auth-layout">
-      <picture class="login-visual">
-        <source media="(max-width: 850px)" srcset="/shop-images/login-lzon-poke.webp">
-        <img class="login-banner" src="/shop-images/login-lzon-poke-portrait.webp" alt="Lzon Poke · Mô hình sưu tầm" fetchpriority="high" decoding="async">
-      </picture>
+      <div class="auth-visual">
+        <picture>
+          <source media="(max-width: 850px)" srcset="/shop-images/login-lzon-poke.webp">
+          <img class="login-banner" src="/shop-images/login-lzon-poke-portrait.webp" alt="Lzon Poke · Mô hình sưu tầm" fetchpriority="high" decoding="async">
+        </picture>
+        <div class="visual-copy">
+          <p class="visual-eyebrow">Lzon Poke · Cửa hàng mô hình</p>
+          <h2 class="visual-title">Sưu tập những mẫu figure đáng yêu thích.</h2>
+          <p class="visual-desc">Đăng nhập để lưu sản phẩm yêu thích, theo dõi đơn hàng và quản lý phiên đăng nhập của bạn trên mọi thiết bị.</p>
+        </div>
+      </div>
       <section class="auth-main" aria-labelledby="auth-title">
         <div class="auth-card">
           <a class="brand auth-brand" href="/" aria-label="Về cửa hàng Lzon Poke"><img class="brand-logo" src="/shop-images/logo.webp" width="40" height="40" alt="">Lzon Poke</a>
@@ -26,7 +33,7 @@
           <form id="auth-form" method="post">
             <label id="register-name" hidden>Họ và tên<input name="name" autocomplete="name" placeholder="Nguyễn Văn An" maxlength="80"></label>
             <label>Email<input type="email" name="email" autocomplete="username" placeholder="ten@example.com" maxlength="254" required></label>
-            <label>Mật khẩu<span class="password-field"><input type="password" id="auth-password" name="password" required><button type="button" class="text-button reveal" aria-controls="auth-password" aria-pressed="false">Hiện</button></span><small id="password-hint" hidden>Dùng từ 15 đến 128 ký tự.</small></label>
+            <label>Mật khẩu<span class="password-field"><input type="password" id="auth-password" name="password" required><button type="button" class="reveal" aria-controls="auth-password" aria-pressed="false">Hiện</button></span><small id="password-hint" hidden>Dùng từ 15 đến 128 ký tự.</small></label>
             <button class="primary full" type="submit" id="auth-submit"></button>
           </form>
           <p class="auth-switch"><span id="switch-label"></span> <button type="button" class="text-button" id="auth-switch"></button></p>
@@ -43,6 +50,7 @@
           <p class="overline" id="admin-label">QUẢN TRỊ</p>
           <button data-view="users" class="nav-button"><span aria-hidden="true">▦</span>Người dùng</button>
           <button data-view="audit" class="nav-button"><span aria-hidden="true">≡</span>Nhật ký hoạt động</button>
+          <button data-view="checks" class="nav-button"><span aria-hidden="true">◉</span>Kiểm chứng bảo mật</button>
           <a id="shop-admin-link" class="nav-button" href="/shop-admin"><span aria-hidden="true">▤</span>Quản lý cửa hàng</a>
           <p class="overline">TÀI KHOẢN</p>
           <button data-view="overview" class="nav-button"><span aria-hidden="true">◈</span>Tổng quan</button>
@@ -58,13 +66,14 @@
       <div class="dash-main">
         <header class="dash-header"><span id="section-label"></span><div class="identity"><span class="avatar" id="identity-initial" aria-hidden="true"></span><div><strong id="identity-name"></strong><small id="identity-role"></small></div></div></header>
         <div class="content"><p id="dash-notice" class="notice" aria-live="polite" hidden></p><section id="view"></section></div>
+        <p id="shop-toast" class="toast" aria-live="polite" hidden></p>
       </div>
     </div>
   </template>
 
   <template id="overview-template">
     <header class="account-banner">
-      <p class="overline">TỔNG QUAN TÀI KHOẢN</p>
+      <p class="overline">Tổng quan tài khoản</p>
       <h1 id="overview-greeting" tabindex="-1">Tổng quan</h1>
       <p id="overview-email"></p>
     </header>
@@ -115,7 +124,8 @@
       <div class="pagination"><p id="results-count" aria-live="polite"></p><div><button class="secondary" id="previous">Trang trước</button><button class="secondary" id="next">Trang sau</button></div></div>
     </div>
     <dialog id="edit-dialog" aria-labelledby="edit-title"><form id="edit-form" method="post">
-      <h2 id="edit-title">Cập nhật tài khoản</h2><p id="edit-email" class="muted"></p>
+      <h2 id="edit-title">Cập nhật tài khoản</h2>
+      <p id="edit-email" class="muted"></p>
       <p id="edit-notice" class="notice" aria-live="polite" hidden></p>
       <label>Vai trò<select name="role"><option value="member">Thành viên</option><option value="admin">Quản trị viên</option></select></label>
       <label>Trạng thái<select name="active"><option value="true">Hoạt động</option><option value="false">Đã khóa</option></select></label>
@@ -127,6 +137,16 @@
   <template id="audit-template">
     <div class="page-heading"><h1 tabindex="-1">Nhật ký hoạt động</h1><p class="muted">50 sự kiện gần nhất liên quan đến xác thực và quản trị tài khoản.</p></div>
     <div class="panel table-scroll"><table aria-label="Nhật ký hoạt động"><thead><tr><th>Sự kiện</th><th>Người thực hiện</th><th>Tài khoản liên quan</th><th>Thời gian</th></tr></thead><tbody id="audit-rows"></tbody></table></div>
+  </template>
+
+  <template id="checks-template">
+    <div class="page-heading"><h1 tabindex="-1">Kiểm chứng bảo mật</h1><p class="muted">Chạy 10 bài kiểm chứng với dữ liệu mẫu trong SQLite bộ nhớ. Nhật ký hệ thống ghi lần chạy của quản trị viên.</p></div>
+    <div class="panel settings" id="check-controls">
+      <div><button id="run-checks" type="button" class="primary">Chạy 10 bài kiểm chứng</button> <button id="save-checks" type="button" class="secondary" disabled>Tải bằng chứng JSON</button></div>
+      <p id="check-summary" role="status"></p>
+      <p id="check-environment" class="muted"></p>
+    </div>
+    <div class="panel table-scroll" id="check-table" hidden><table aria-label="Kết quả kiểm chứng"><thead><tr><th>Bài kiểm chứng</th><th>Mục đích</th><th>Dữ liệu thử</th><th>Phản hồi thực tế</th><th>Thời điểm và thời lượng</th><th>Kết quả</th></tr></thead><tbody id="check-rows"></tbody></table></div>
   </template>
 
   <template id="profile-template">

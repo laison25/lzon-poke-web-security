@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { request } from 'node:http';
 import test from 'node:test';
 import { createApp } from '../server.mjs';
+import { sqliteDatabase } from '../db.mjs';
 import { hashPassword, openStore } from '../store.mjs';
 
 const origin = 'http://127.0.0.1:3000';
@@ -12,7 +13,7 @@ const password = 'Mật khẩu dùng riêng cho kiểm thử';
 async function fixture(t, appOrigin = origin) {
   appOrigin = new URL(appOrigin).origin;
   const db = openStore(':memory:');
-  const server = createApp({ db, origin: appOrigin });
+  const server = await createApp({ db: sqliteDatabase(db), origin: appOrigin });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(async () => {
@@ -226,4 +227,27 @@ test('đặt hàng dùng giá máy chủ, giới hạn quyền sở hữu và ho
   assert.equal((await send(`/api/shop/product?id=${product.id}`)).status, 404);
   assert.equal((await send(detail, buyer)).data.items[0].name, product.name);
   assert.equal((await editProduct(admin, { ...edited, id: null })).status, 409);
+});
+
+test('endpoint kiểm chứng bảo mật yêu cầu admin và không sửa dữ liệu cửa hàng', async (t) => {
+  const { db, send, login } = await fixture(t);
+  const memberEmail = 'checks-member@example.test';
+  const adminEmail = 'checks-admin@example.test';
+  db.prepare("INSERT INTO users (name, email, password_hash, role, created_at) VALUES (?, ?, ?, 'admin', ?)")
+    .run('Quản trị thử nghiệm', adminEmail, await hashPassword(password), Date.now());
+  await send('/api/register', { method: 'POST', body: { name: 'Thành viên thử nghiệm', email: memberEmail, password } });
+  const member = await login(memberEmail);
+  const admin = await login(adminEmail);
+  const run = (session) => send('/api/admin/security-checks', { ...session, method: 'POST' });
+  assert.equal((await run()).status, 401);
+  assert.equal((await run(member)).status, 403);
+  assert.equal((await run({ cookie: admin.cookie })).status, 403);
+  const before = db.prepare('SELECT count(*) AS total FROM users').get().total;
+  const report = await run(admin);
+  assert.equal(report.status, 200);
+  assert.equal(report.data.results.length, 10);
+  assert.equal(db.prepare('SELECT count(*) AS total FROM users').get().total, before);
+  assert.equal(db.prepare('SELECT count(*) AS total FROM shop_orders').get().total, 0);
+  assert.equal(db.prepare("SELECT count(*) AS total FROM audit WHERE event = 'security_checks'").get().total, 1);
+  assert.equal((await run(admin)).status, 429);
 });

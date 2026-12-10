@@ -3,11 +3,12 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { timingSafeEqual } from 'node:crypto';
 import { images, initializeShop, shopRoutes } from './shop.mjs';
-import { digest, hashPassword, normalizeEmail, normalizeName, openStore, randomToken, recordAudit,
-  transaction, validEmail, validName, validPassword, verifyPassword } from './store.mjs';
+import { digest, hashPassword, normalizeEmail, normalizeName, randomToken,
+  validEmail, validName, validPassword, verifyPassword } from './store.mjs';
+import { openDatabase, writeAudit } from './db.mjs';
+import { createRateLimiter, loginLimit } from './rate-limit.mjs';
 
 const sessionLifetime = 8 * 60 * 60 * 1000;
-const rateWindow = 15 * 60 * 1000;
 const publicColumns = 'id, name, email, role, active, created_at';
 const assets = new Map([
   ['/account', ['index.html', 'text/html']],
@@ -16,6 +17,7 @@ const assets = new Map([
   ['/shop.js', ['shop.js', 'text/javascript']],
   ['/app.css', ['app.css', 'text/css']],
   ['/app.js', ['app.js', 'text/javascript']],
+  ['/dom-text.js', ['dom-text.js', 'text/javascript']],
 ].map(([url, [file, type]]) => [url, [type, readFileSync(new URL(`./public/${file}`, import.meta.url))]]));
 for (const image of [...images, 'logo.webp', 'main-banner.jpg', 'login-lzon-poke.webp', 'login-lzon-poke-portrait.webp']) {
   assets.set(`/shop-images/${image}`, [image.endsWith('.webp') ? 'image/webp' : 'image/jpeg',
@@ -72,33 +74,28 @@ function browserName(agent = '') {
 
 const sessionReference = (storedId) => digest(`session-reference:${storedId}`);
 
-export function createApp({ db, origin }) {
-  initializeShop(db);
+export async function createApp({ db, origin, diagnostics = true }) {
+  await initializeShop(db);
   const expectedUrl = new URL(origin);
   const secureCookie = expectedUrl.protocol === 'https:';
   const cookieName = secureCookie ? '__Host-vilock' : 'vilock';
-  const attempts = new Map();
+  const attempts = createRateLimiter();
   let hashing = 0;
+  let diagnosticRunning = false;
+  let nextDiagnosticAt = 0;
   const cookie = (value, age) => `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secureCookie ? '; Secure' : ''}`;
 
-  const cleanup = setInterval(() => {
+  const cleanup = setInterval(async () => {
     const now = Date.now();
-    for (const [key, item] of attempts) if (item.until <= now) attempts.delete(key);
-    db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now);
+    attempts.prune();
+    try { await db.run('DELETE FROM sessions WHERE expires_at <= ?', now); }
+    catch (error) { console.error('Session cleanup failed', error.code || error.name); }
   }, 60_000).unref();
 
-  function limit(req, route, maximum) {
-    const key = `${req.socket.remoteAddress}:${route}`;
-    const now = Date.now();
-    let entry = attempts.get(key);
-    if (!entry || entry.until <= now) {
-      if (!entry && attempts.size >= 10_000) fail(429, 'Máy chủ đang bận. Vui lòng thử lại sau.');
-      entry = { count: 0, until: now + rateWindow };
-      attempts.set(key, entry);
-    }
-    if (entry.count >= maximum) fail(429, 'Quá nhiều yêu cầu. Vui lòng thử lại sau.');
-    entry.count += 1;
-    return key;
+  function limit(key, maximum) {
+    const release = attempts.take(key, maximum);
+    if (!release) fail(429, 'Quá nhiều yêu cầu. Vui lòng thử lại sau.');
+    return release;
   }
 
   async function passwordWork(operation) {
@@ -114,7 +111,7 @@ export function createApp({ db, origin }) {
   const routes = new Map([
     ...shopRoutes(db, { fail, readJson, requireSession }),
     ['POST /api/register', async ({ req }) => {
-      limit(req, 'register', 8);
+      limit(`register:${req.socket.remoteAddress}`, 24);
       const body = await readJson(req);
       const name = normalizeName(body.name);
       const email = normalizeEmail(body.email);
@@ -122,71 +119,70 @@ export function createApp({ db, origin }) {
       if (!validPassword(body.password)) fail(400, 'Mật khẩu phải có từ 15 đến 128 ký tự.');
       const hash = await passwordWork(() => hashPassword(body.password));
       // Keep the response identical for existing and new addresses.
-      transaction(db, () => {
-        const result = db.prepare(`INSERT INTO users (name, email, password_hash, role, created_at)
-          VALUES (?, ?, ?, 'member', ?) ON CONFLICT(email) DO NOTHING`).run(name, email, hash, Date.now());
-        if (result.changes) recordAudit(db, 'registered', email, email);
+      await db.transaction(async () => {
+        const result = await db.run(`INSERT INTO users (name, email, password_hash, role, created_at)
+          VALUES (?, ?, ?, 'member', ?) ON CONFLICT(email) DO NOTHING`, name, email, hash, Date.now());
+        if (result.changes) await writeAudit(db, 'registered', email, email);
       });
       return { message: 'Nếu email có thể đăng ký, tài khoản đã được tạo. Bạn có thể thử đăng nhập.' };
     }],
     ['POST /api/login', async ({ req, res, sessionId }) => {
-      const key = limit(req, 'login', 10);
+      const releaseTransport = limit(`login-transport:${req.socket.remoteAddress}`, 120);
       const body = await readJson(req);
       const email = normalizeEmail(body.email);
       if (!validEmail(email) || typeof body.password !== 'string' || [...body.password].length > 128) {
         fail(401, 'Email hoặc mật khẩu không đúng, hoặc tài khoản đã bị khóa.');
       }
-      const user = db.prepare('SELECT id, email, password_hash FROM users WHERE email = ?').get(email);
+      const releaseAccount = limit(`login-account:${email}`, loginLimit);
+      const user = await db.get('SELECT id, email, password_hash FROM users WHERE email = ?', email);
       const matches = await passwordWork(() => verifyPassword(body.password, user?.password_hash));
       const token = randomToken();
-      const allowed = transaction(db, () => {
-        const current = user && db.prepare('SELECT active, password_hash FROM users WHERE id = ?').get(user.id);
+      const allowed = await db.transaction(async () => {
+        const current = user && await db.get('SELECT active, password_hash FROM users WHERE id = ?', user.id);
         if (!matches || !current?.active || current.password_hash !== user.password_hash) {
-          recordAudit(db, 'login_failed', null, user?.email);
+          await writeAudit(db, 'login_failed', null, user?.email);
           return false;
         }
-        if (sessionId) db.prepare('DELETE FROM sessions WHERE id = ?').run(sessionId);
-        db.prepare('INSERT INTO sessions (id, user_id, csrf_token, expires_at, browser) VALUES (?, ?, ?, ?, ?)')
-          .run(digest(token), user.id, randomToken(), Date.now() + sessionLifetime, browserName(req.headers['user-agent']));
-        recordAudit(db, 'login', user.email, user.email);
+        if (sessionId) await db.run('DELETE FROM sessions WHERE id = ?', sessionId);
+        await db.run('INSERT INTO sessions (id, user_id, csrf_token, expires_at, browser) VALUES (?, ?, ?, ?, ?)', digest(token), user.id, randomToken(), Date.now() + sessionLifetime, browserName(req.headers['user-agent']));
+        await writeAudit(db, 'login', user.email, user.email);
         return true;
       });
       if (!allowed) fail(401, 'Email hoặc mật khẩu không đúng, hoặc tài khoản đã bị khóa.');
       // Successful requests do not consume the failed-attempt allowance.
-      const entry = attempts.get(key);
-      if (entry) entry.count -= 1;
+      releaseAccount();
+      releaseTransport();
       res.setHeader('Set-Cookie', cookie(token, sessionLifetime / 1000));
       return { ok: true };
     }],
     ['GET /api/me', ({ user, csrf }) => ({ user, csrf })],
-    ['GET /api/me/security', ({ user, sessionId }) => {
-      const sessions = activeSessions(user.id).map(({ id, expires_at, browser }) => ({
+    ['GET /api/me/security', async ({ user, sessionId }) => {
+      const sessions = (await activeSessions(user.id)).map(({ id, expires_at, browser }) => ({
         reference: sessionReference(id), current: id === sessionId, browser,
         created_at: expires_at - sessionLifetime, expires_at,
       }));
-      const events = db.prepare(`SELECT event, created_at FROM audit
-        WHERE actor = ? OR target = ? ORDER BY id DESC LIMIT 30`).all(user.email, user.email);
-      const lastLogin = db.prepare("SELECT created_at FROM audit WHERE actor = ? AND event = 'login' ORDER BY id DESC LIMIT 1")
-        .get(user.email)?.created_at ?? null;
+      const events = await db.all(`SELECT event, created_at FROM audit
+        WHERE actor = ? OR target = ? ORDER BY id DESC LIMIT 30`, user.email, user.email);
+      const lastLogin = (await db.get("SELECT created_at FROM audit WHERE actor = ? AND event = 'login' ORDER BY id DESC LIMIT 1", user.email))?.created_at ?? null;
       return { sessions, events, lastLogin };
     }],
     ['DELETE /api/me/sessions', async ({ req, user, sessionId }) => {
       const { reference } = await readJson(req);
       if (typeof reference !== 'string' || !/^[a-f0-9]{64}$/.test(reference)) fail(400, 'Mã phiên không hợp lệ.');
-      transaction(db, () => {
-        requireSession(sessionId);
-        const target = activeSessions(user.id).find(({ id }) => sessionReference(id) === reference);
+      await db.transaction(async () => {
+        await requireSession(sessionId);
+        const target = (await activeSessions(user.id)).find(({ id }) => sessionReference(id) === reference);
         if (!target) fail(404, 'Phiên này đã kết thúc hoặc không tồn tại.');
         if (target.id === sessionId) fail(400, 'Dùng nút Đăng xuất để kết thúc phiên hiện tại.');
-        db.prepare('DELETE FROM sessions WHERE id = ? AND user_id = ?').run(target.id, user.id);
-        recordAudit(db, 'session_revoked', user.email, user.email);
+        await db.run('DELETE FROM sessions WHERE id = ? AND user_id = ?', target.id, user.id);
+        await writeAudit(db, 'session_revoked', user.email, user.email);
       });
       return { message: 'Đã kết thúc phiên đăng nhập.' };
     }],
-    ['POST /api/logout', ({ user, res, sessionId }) => {
-      transaction(db, () => {
-        db.prepare('DELETE FROM sessions WHERE id = ?').run(sessionId);
-        recordAudit(db, 'logout', user.email, user.email);
+    ['POST /api/logout', async ({ user, res, sessionId }) => {
+      await db.transaction(async () => {
+        await db.run('DELETE FROM sessions WHERE id = ?', sessionId);
+        await writeAudit(db, 'logout', user.email, user.email);
       });
       res.setHeader('Set-Cookie', cookie('', 0));
       return { ok: true };
@@ -194,37 +190,36 @@ export function createApp({ db, origin }) {
     ['PATCH /api/me', async ({ req, user, sessionId }) => {
       const name = normalizeName((await readJson(req)).name);
       if (!validName(name)) fail(400, 'Họ tên phải có từ 2 đến 80 ký tự hợp lệ.');
-      transaction(db, () => {
-        requireSession(sessionId);
-        db.prepare('UPDATE users SET name = ? WHERE id = ?').run(name, user.id);
-        recordAudit(db, 'profile_updated', user.email, user.email);
+      await db.transaction(async () => {
+        await requireSession(sessionId);
+        await db.run('UPDATE users SET name = ? WHERE id = ?', name, user.id);
+        await writeAudit(db, 'profile_updated', user.email, user.email);
       });
       return { message: 'Đã lưu hồ sơ.' };
     }],
     ['POST /api/password', async ({ req, res, user, sessionId }) => {
-      limit(req, 'password', 8);
+      limit(`password:${user.id}`, 8);
       const { currentPassword, password } = await readJson(req);
       if (!validPassword(currentPassword) || !validPassword(password)) {
         fail(400, 'Mật khẩu phải có từ 15 đến 128 ký tự.');
       }
       if (password === currentPassword) fail(400, 'Mật khẩu mới phải khác mật khẩu hiện tại.');
-      const { password_hash: previousHash } = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(user.id);
+      const { password_hash: previousHash } = await db.get('SELECT password_hash FROM users WHERE id = ?', user.id);
       const nextHash = await passwordWork(async () => {
         if (!await verifyPassword(currentPassword, previousHash)) fail(400, 'Mật khẩu hiện tại không đúng.');
         return hashPassword(password);
       });
-      transaction(db, () => {
-        requireSession(sessionId);
-        const result = db.prepare('UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?')
-          .run(nextHash, user.id, previousHash);
+      await db.transaction(async () => {
+        await requireSession(sessionId);
+        const result = await db.run('UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?', nextHash, user.id, previousHash);
         if (!result.changes) fail(409, 'Mật khẩu đã thay đổi. Hãy đăng nhập lại.');
-        db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
-        recordAudit(db, 'password_changed', user.email, user.email);
+        await db.run('DELETE FROM sessions WHERE user_id = ?', user.id);
+        await writeAudit(db, 'password_changed', user.email, user.email);
       });
       res.setHeader('Set-Cookie', cookie('', 0));
       return { message: 'Đã đổi mật khẩu. Hãy đăng nhập lại.' };
     }],
-    ['GET /api/admin/users', ({ url }) => {
+    ['GET /api/admin/users', async ({ url }) => {
       const search = (url.searchParams.get('q') || '').trim().slice(0, 100);
       const role = url.searchParams.get('role') || '';
       const status = url.searchParams.get('status') || '';
@@ -235,11 +230,10 @@ export function createApp({ db, origin }) {
       const filter = `WHERE (instr(fold_search(name), fold_search(?)) > 0 OR instr(email, lower(?)) > 0 OR ? = '')
         AND (? = '' OR role = ?) AND (? = '' OR active = ?)`;
       const params = [search, search, search, role, role, status, status === 'active' ? 1 : 0];
-      const { total } = db.prepare(`SELECT count(*) AS total FROM users ${filter}`).get(...params);
-      const users = db.prepare(`SELECT ${publicColumns} FROM users ${filter} ORDER BY id DESC LIMIT 10 OFFSET ?`)
-        .all(...params, (page - 1) * 10);
-      const stats = db.prepare(`SELECT count(*) AS total, count(CASE WHEN active = 1 THEN 1 END) AS active,
-        count(CASE WHEN role = 'admin' THEN 1 END) AS admins FROM users`).get();
+      const { total } = await db.get(`SELECT count(*) AS total FROM users ${filter}`, ...params);
+      const users = await db.all(`SELECT ${publicColumns} FROM users ${filter} ORDER BY id DESC LIMIT 10 OFFSET ?`, ...params, (page - 1) * 10);
+      const stats = await db.get(`SELECT count(*) AS total, count(CASE WHEN active = 1 THEN 1 END) AS active,
+        count(CASE WHEN role = 'admin' THEN 1 END) AS admins FROM users`);
       return { users, total, page, stats };
     }],
     ['PATCH /api/admin/users', async ({ req, user, sessionId }) => {
@@ -248,30 +242,41 @@ export function createApp({ db, origin }) {
         fail(400, 'Dữ liệu tài khoản không hợp lệ.');
       }
       if (id === user.id) fail(400, 'Bạn không thể đổi quyền hoặc trạng thái của chính mình.');
-      transaction(db, () => {
-        if (requireSession(sessionId).user.role !== 'admin') fail(403, 'Khu vực này dành cho quản trị viên.');
-        const target = db.prepare('SELECT email, role, active FROM users WHERE id = ?').get(id);
+      await db.transaction(async () => {
+        if ((await requireSession(sessionId)).user.role !== 'admin') fail(403, 'Khu vực này dành cho quản trị viên.');
+        const target = await db.get('SELECT email, role, active FROM users WHERE id = ?', id);
         if (!target) fail(404, 'Không tìm thấy tài khoản.');
         if (target.role === role && target.active === Number(active)) return;
-        db.prepare('UPDATE users SET role = ?, active = ? WHERE id = ?').run(role, Number(active), id);
-        db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
-        if (target.role !== role) recordAudit(db, role === 'admin' ? 'role_admin' : 'role_member', user.email, target.email);
-        if (target.active !== Number(active)) recordAudit(db, active ? 'account_enabled' : 'account_disabled', user.email, target.email);
+        await db.run('UPDATE users SET role = ?, active = ? WHERE id = ?', role, Number(active), id);
+        await db.run('DELETE FROM sessions WHERE user_id = ?', id);
+        if (target.role !== role) await writeAudit(db, role === 'admin' ? 'role_admin' : 'role_member', user.email, target.email);
+        if (target.active !== Number(active)) await writeAudit(db, active ? 'account_enabled' : 'account_disabled', user.email, target.email);
       });
       return { message: 'Đã cập nhật tài khoản.' };
     }],
-    ['GET /api/admin/audit', () => ({ events: db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 50').all() })],
+    ['GET /api/admin/audit', async () => ({ events: await db.all('SELECT * FROM audit ORDER BY id DESC LIMIT 50') })],
+    ...(diagnostics ? [['POST /api/admin/security-checks', async ({ user }) => {
+      if (diagnosticRunning || performance.now() < nextDiagnosticAt) fail(429, 'Vui lòng thử lại sau 20 giây.');
+      diagnosticRunning = true;
+      try {
+        const { runSecurityChecks } = await import('./security-suite.mjs');
+        const report = await runSecurityChecks();
+        await writeAudit(db, 'security_checks', user.email);
+        return { ...report, configuration: { database: db.engine, origin: expectedUrl.origin, secureCookie } };
+      } finally {
+        diagnosticRunning = false;
+        nextDiagnosticAt = performance.now() + 20_000;
+      }
+    }]] : []),
   ]);
 
   function activeSessions(userId) {
-    return db.prepare('SELECT id, expires_at, browser FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY expires_at DESC')
-      .all(userId, Date.now());
+    return db.all('SELECT id, expires_at, browser FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY expires_at DESC', userId, Date.now());
   }
 
-  function requireSession(sessionId) {
-    const row = sessionId && db.prepare(`SELECT u.id, u.name, u.email, u.role, u.active, u.created_at, s.csrf_token
-      FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.expires_at > ? AND u.active = 1`)
-      .get(sessionId, Date.now());
+  async function requireSession(sessionId) {
+    const row = sessionId && await db.get(`SELECT u.id, u.name, u.email, u.role, u.active, u.created_at, s.csrf_token
+      FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.expires_at > ? AND u.active = 1`, sessionId, Date.now());
     if (!row) fail(401, 'Phiên đăng nhập đã hết hạn.');
     const { csrf_token: csrf, ...user } = row;
     return { csrf, user };
@@ -283,9 +288,16 @@ export function createApp({ db, origin }) {
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     if (secureCookie) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
 
     try {
+      if (req.method === 'GET' && req.url === '/healthz') {
+        await db.get('SELECT 1 AS ready');
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ ok: true, database: db.engine, revision: process.env.RENDER_GIT_COMMIT || null }));
+        return;
+      }
       if (req.headers.host !== expectedUrl.host) fail(421, 'Tên máy chủ không hợp lệ.');
       if (!req.url.startsWith('/') || req.url.startsWith('//')) fail(400, 'Đường dẫn không hợp lệ.');
       const url = new URL(req.url, origin);
@@ -304,7 +316,7 @@ export function createApp({ db, origin }) {
         .find((part) => part.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
       const sessionId = /^[\w-]{43}$/.test(token || '') ? digest(token) : null;
       const publicRoute = publicRoutes.has(url.pathname);
-      const session = publicRoute ? {} : requireSession(sessionId);
+      const session = publicRoute ? {} : await requireSession(sessionId);
       if (!publicRoute && writes && !sameToken(req.headers['x-csrf-token'], session.csrf)) {
         fail(403, 'Yêu cầu bị từ chối. Hãy tải lại trang và thử lại.');
       }
@@ -315,7 +327,7 @@ export function createApp({ db, origin }) {
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.end(JSON.stringify(result));
     } catch (error) {
-      if (!(error instanceof HttpError)) console.error(error);
+      if (!(error instanceof HttpError)) console.error('Request error', error.code || error.name);
       res.statusCode = error instanceof HttpError ? error.status : 500;
       if (!req.complete) res.setHeader('Connection', 'close');
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -326,9 +338,27 @@ export function createApp({ db, origin }) {
   return server;
 }
 
+export function runtimeConfig(env) {
+  const port = Number(env.PORT || 3000);
+  if (!Number.isSafeInteger(port) || port < 1 || port > 65535) throw new Error('Invalid PORT');
+  const hosted = env.RENDER === 'true' || env.NODE_ENV === 'production';
+  const origin = env.APP_ORIGIN || env.RENDER_EXTERNAL_URL || `http://127.0.0.1:${port}`;
+  const url = new URL(origin);
+  if (!['http:', 'https:'].includes(url.protocol) || url.origin !== origin.replace(/\/$/, '')) throw new Error('Invalid APP_ORIGIN');
+  if (hosted && url.protocol !== 'https:') throw new Error('Production requires an HTTPS origin');
+  if (hosted && !env.DATABASE_URL) throw new Error('Production requires DATABASE_URL');
+  return { port, origin: url.origin };
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const port = Number(process.env.PORT || 3000);
-  const origin = process.env.APP_ORIGIN || `http://127.0.0.1:${port}`;
-  const db = openStore();
-  createApp({ db, origin }).listen(port, '0.0.0.0', () => console.log(`Lzon Poke · ${origin}`));
+  try {
+    const { port, origin } = runtimeConfig(process.env);
+    const db = await openDatabase();
+    const server = await createApp({ db, origin });
+    server.listen(port, '0.0.0.0', () => console.log(`Lzon Poke · ${origin}`));
+    process.once('SIGTERM', () => server.close(() => { void db.close(); }));
+  } catch (error) {
+    console.error('Could not start application', error.code || error.name);
+    process.exitCode = 1;
+  }
 }
