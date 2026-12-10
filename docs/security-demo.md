@@ -1,6 +1,6 @@
 # Hướng dẫn trình diễn 10 cơ chế bảo mật cho giảng viên
 
-Tài liệu này dùng để bảo vệ đồ án trực tiếp trên bản triển khai công khai **[https://lzon-poke-web-security.onrender.com](https://lzon-poke-web-security.onrender.com)** (hoặc máy cục bộ khi chạy thử).
+Tài liệu này dùng để bảo vệ đồ án trực tiếp trên bản triển khai công khai **[https://lzon-poke-node-shop.onrender.com](https://lzon-poke-node-shop.onrender.com)** (hoặc máy cục bộ khi chạy thử).
 
 ## 1. Trình diễn nhanh qua Trang Quản lý & Kiểm thử bảo mật (Admin)
 
@@ -29,7 +29,7 @@ Tài liệu này dùng để bảo vệ đồ án trực tiếp trên bản tri�
 | **5** | **Password Hashing** | `store.mjs` (`scrypt` với `N=32768, r=8, p=3`, salt ngẫu nhiên 16 byte, key 64 byte, so sánh hằng thời gian `timingSafeEqual` kể cả khi không tìm thấy user) | 2 tài khoản cùng mật khẩu tạo ra 2 salt và 2 hash khác nhau đúng định dạng `32-hex:128-hex`; không lưu bản rõ; `verifyPassword` đúng/sai trả `true`/`false`; `GET /api/me` không trả trường `password_hash`. | Mở DevTools → Network → xem phản hồi `GET /api/me` và `GET /api/admin/users`: hoàn toàn không chứa cột `password_hash`. |
 | **6** | **Role-Based Access Control (RBAC)** | `server.mjs` (kiểm tra `session.user.role === 'admin'` cho toàn bộ `/api/admin/*`, re-check bên trong DB transaction, `/api/register` luôn gán `'member'`, admin không thể tự khóa/tự hạ quyền) | Đăng ký gửi `"role":"admin"` bị ép thành `"member"`; khách gọi `/api/admin/users` → **401**; thành viên gọi `/api/admin/users`, `/api/admin/shop`, `/api/admin/audit`, `/api/admin/security-status` → **403**; admin → **200**. | Đăng nhập tài khoản thành viên thường, mở trực tiếp `/shop-admin` hoặc gọi `/api/admin/users` → bị chặn **403**. |
 | **7** | **Session Security** | `server.mjs`, `store.mjs` (token 256-bit ngẫu nhiên, DB lưu SHA-256 `digest(token)`, hết hạn 8 giờ, xoay vòng phiên khi đăng nhập đè, thu hồi toàn bộ phiên khi đổi mật khẩu / khóa tài khoản / đổi vai trò) | Token gốc không tồn tại trong bảng `sessions` (chỉ có SHA-256); đăng nhập đè tự xóa phiên cũ; `POST /api/logout` trả `Max-Age=0` và xóa bản ghi DB; dùng lại cookie cũ trả **401**. | Đăng nhập cùng tài khoản trên 2 trình duyệt (hoặc 1 ẩn danh). Tại trình duyệt 1 mở **Phiên đăng nhập** → **Kết thúc phiên** trình duyệt 2 → tải lại trình duyệt 2 bị đẩy ra màn hình đăng nhập. |
-| **8** | **Cookie Security** | `server.mjs` (`__Host-vilock`, `Path=/`, `HttpOnly`, `SameSite=Lax`, `Secure`, không đặt `Domain`; bộ Security Headers đầy đủ kèm `HSTS`) | Trên cấu hình HTTPS: cookie có tiền tố `__Host-`, đủ 4 cờ `Path=/, HttpOnly, SameSite=Lax, Secure`, không có `Domain`; đủ các header `HSTS`, `CSP`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, `COOP`, `CORP`, `Cache-Control: no-store`. | Mở DevTools → Application → Cookies trên `https://lzon-poke-web-security.onrender.com`: thấy cookie `__Host-vilock` có tích `HttpOnly`, `Secure`, `SameSite=Lax`; gõ `document.cookie` ở Console trả chuỗi rỗng. |
+| **8** | **Cookie Security** | `server.mjs` (`__Host-vilock`, `Path=/`, `HttpOnly`, `SameSite=Lax`, `Secure`, không đặt `Domain`; bộ Security Headers đầy đủ kèm `HSTS`) | Trên cấu hình HTTPS: cookie có tiền tố `__Host-`, đủ 4 cờ `Path=/, HttpOnly, SameSite=Lax, Secure`, không có `Domain`; đủ các header `HSTS`, `CSP`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, `COOP`, `CORP`, `Cache-Control: no-store`. | Mở DevTools → Application → Cookies trên `https://lzon-poke-node-shop.onrender.com`: thấy cookie `__Host-vilock` có tích `HttpOnly`, `Secure`, `SameSite=Lax`; gõ `document.cookie` ở Console trả chuỗi rỗng. |
 | **9** | **Insecure Direct Object References (IDOR)** | `shop.mjs`, `server.mjs` (mọi truy vấn đơn hàng lọc `WHERE id = ? AND user_id = ?`, thanh toán kiểm tra `order.user_id === user.id`, thu hồi phiên chỉ tìm trong `activeSessions(user.id)`) | Tài khoản A tạo đơn `QR_CODE`: A đọc đơn → **200**; B đọc đơn A → **404**; B gọi `POST /api/shop/payment` đơn A → **404**; B gọi `DELETE /api/me/sessions` phiên A → **404**. | Tài khoản A đặt đơn `#X`, sao chép URL `/order?id=X` mở trên trình duyệt đã đăng nhập tài khoản B → nhận lỗi không tìm thấy đơn (**404**). |
 | **10** | **Input Validation** | `server.mjs`, `shop.mjs`, `store.mjs` (ép `Content-Type: application/json`, giới hạn body 32 KB, kiểm tra kiểu số nguyên/miền giá trị, độ dài mật khẩu 15–128 ký tự, tính giá trên máy chủ) | `quantity: 0` và `-2` → **400**; `min > max` → **400**; mật khẩu ngắn `'123456'` → **400**; `Content-Type: text/plain` → **415**; gửi giả `price: 1` vẫn tính đúng giá thật từ DB. | Thử đăng ký mật khẩu < 15 ký tự hoặc lọc `Giá từ > Giá đến` trên trang chủ → API trả **400** kèm thông báo rõ ràng. |
 
@@ -47,7 +47,7 @@ node check-security.mjs
 ### Xác minh HTTPS, Chứng chỉ TLS, PostgreSQL và Security Headers trên Render
 
 ```powershell
-curl.exe --fail --show-error --include https://lzon-poke-web-security.onrender.com/healthz
+curl.exe --fail --show-error --include https://lzon-poke-node-shop.onrender.com/healthz
 ```
 
 Kết quả mong đợi:

@@ -2,7 +2,7 @@
 
 Đồ án môn **Phát triển web an toàn**. Website bán mô hình đồ chơi động hoàn chỉnh gồm **Frontend** (HTML/CSS/ES Modules), **Backend & REST API** (Node.js 24), **Cơ sở dữ liệu thực tế** (**PostgreSQL** khi triển khai trên Render, SQLite khi phát triển cục bộ), bảo mật đa lớp, HTTPS và trang **Quản lý & Kiểm thử bảo mật** cho quản trị viên.
 
-- **Website triển khai công khai (HTTPS):** [https://lzon-poke-web-security.onrender.com](https://lzon-poke-web-security.onrender.com)
+- **Website triển khai công khai (HTTPS):** [https://lzon-poke-node-shop.onrender.com](https://lzon-poke-node-shop.onrender.com)
 - **Tài liệu cơ sở dữ liệu & Sơ đồ ERD:** [docs/database.md](docs/database.md)
 - **Hướng dẫn trình diễn 10 cơ chế bảo mật cho giảng viên:** [docs/security-demo.md](docs/security-demo.md)
 
@@ -98,7 +98,7 @@ Quản trị viên cũng có thể mở `/account` → **Kiểm thử bảo mậ
 
 ### Bước 2: Cấu hình Web Service trên Render
 
-Mở Web Service `lzon-poke-web-security` trên Render Dashboard → **Settings** và **Environment**:
+Mở Web Service `lzon-poke-node-shop` trên Render Dashboard → **Settings** và **Environment**:
 
 1. **Runtime / Node Version:** Node.js 24 (`package.json` đã khai báo `"node": ">=24.15.0 <25"`).
 2. **Build Command:** `npm ci`
@@ -106,7 +106,7 @@ Mở Web Service `lzon-poke-web-security` trên Render Dashboard → **Settings*
 4. **Health Check Path:** `/healthz`
 5. **Environment Variables:**
    - `DATABASE_URL`: chuỗi kết nối PostgreSQL đã tạo ở Bước 1.
-   - `APP_ORIGIN`: `https://lzon-poke-web-security.onrender.com` (không có dấu `/` ở cuối; nếu bỏ trống, ứng dụng tự dùng `RENDER_EXTERNAL_URL` của Render).
+   - `APP_ORIGIN`: `https://lzon-poke-node-shop.onrender.com` (không có dấu `/` ở cuối; nếu bỏ trống, ứng dụng tự dùng `RENDER_EXTERNAL_URL` của Render).
 
 ### Bước 3: Đẩy code mới lên GitHub và Redeploy
 
@@ -130,10 +130,10 @@ Remove-Item Env:DATABASE_URL
 ### Bước 5: Xác nhận bản triển khai HTTPS công khai
 
 ```powershell
-curl.exe --fail --show-error --include https://lzon-poke-web-security.onrender.com/healthz
+curl.exe --fail --show-error --include https://lzon-poke-node-shop.onrender.com/healthz
 ```
 
 Kiểm tra:
 1. HTTP `200 OK` qua HTTPS hợp lệ, JSON trả về `"ok": true, "database": "postgres"` và đúng `revision`.
 2. Đầy đủ Security Headers (`Strict-Transport-Security`, `Content-Security-Policy`, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`).
-3. Đăng nhập tài khoản quản trị tại `https://lzon-poke-web-security.onrender.com/account`, kiểm tra cookie `__Host-vilock` (`Secure`, `HttpOnly`, `SameSite=Lax`) trong DevTools, mở **Kiểm thử bảo mật** và nhấn **Chạy 10 bài kiểm thử** để xác nhận 10/10 `PASS`.
+3. Đăng nhập tài khoản quản trị tại `https://lzon-poke-node-shop.onrender.com/account`, kiểm tra cookie `__Host-vilock` (`Secure`, `HttpOnly`, `SameSite=Lax`) trong DevTools, mở **Kiểm thử bảo mật** và nhấn **Chạy 10 bài kiểm thử** để xác nhận 10/10 `PASS`.
