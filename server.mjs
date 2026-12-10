@@ -330,5 +330,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const port = Number(process.env.PORT || 3000);
   const origin = process.env.APP_ORIGIN || `http://127.0.0.1:${port}`;
   const db = openStore();
-  createApp({ db, origin }).listen(port, '127.0.0.1', () => console.log(`Lzon Poke · ${origin}`));
+  createApp({ db, origin }).listen(port, '0.0.0.0', () => console.log(`Lzon Poke · ${origin}`));
 }
