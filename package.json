@@ -3,10 +3,16 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24.15.0 <25" },
+  "engines": {
+    "node": ">=24.15.0 <25"
+  },
   "scripts": {
     "start": "node server.mjs",
     "test": "node --test",
     "admin": "node create-admin.mjs"
+  },
+  "dependencies": {
+    "linkedom": "^0.18.15",
+    "pg": "^8.23.1"
   }
 }

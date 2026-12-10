@@ -1,8 +1,10 @@
+import { setText } from './dom-text.js';
+
 const app = document.querySelector('#app');
 const $ = (selector) => document.querySelector(selector);
 const template = (name) => $(`#${name}-template`).content.cloneNode(true);
 const roleLabel = { admin: 'Quản trị viên', member: 'Thành viên' };
-const viewLabel = { users: 'Người dùng', audit: 'Nhật ký hoạt động', overview: 'Tổng quan',
+const viewLabel = { users: 'Người dùng', audit: 'Nhật ký hoạt động', checks: 'Quản lý & Kiểm thử bảo mật', overview: 'Tổng quan',
   profile: 'Hồ sơ cá nhân', sessions: 'Phiên đăng nhập', activity: 'Lịch sử bảo mật', password: 'Đổi mật khẩu' };
 const eventLabel = {
   admin_created: 'Tạo quản trị viên', registered: 'Đăng ký tài khoản', login: 'Đăng nhập',
@@ -11,17 +13,19 @@ const eventLabel = {
   account_enabled: 'Mở khóa tài khoản', account_disabled: 'Khóa tài khoản', session_revoked: 'Kết thúc phiên khác',
   order_created: 'Đặt đơn hàng', payment_demo: 'Xác nhận thanh toán mô phỏng',
   product_updated: 'Cập nhật sản phẩm', order_status_updated: 'Cập nhật trạng thái đơn hàng',
+  security_checks: 'Chạy kiểm chứng bảo mật',
 };
 const date = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'medium' });
 const dateTime = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'medium', timeStyle: 'short' });
 let session;
 const requestedPage = new URLSearchParams(location.search).get('next');
 const nextPage = ['/checkout', '/orders', '/wishlist', '/shop-admin'].includes(requestedPage) ? requestedPage : null;
+const requestedView = new URLSearchParams(location.search).get('view');
 const initialMode = new URLSearchParams(location.search).get('mode') === 'register' ? 'register' : 'login';
 
 function element(tag, content, className) {
   const node = document.createElement(tag);
-  if (content !== undefined) node.textContent = content;
+  if (content !== undefined) setText(node, content);
   if (className) node.className = className;
   return node;
 }
@@ -123,7 +127,7 @@ function initial(name) {
 
 function updateIdentity() {
   $('#identity-initial').textContent = initial(session.user.name);
-  $('#identity-name').textContent = session.user.name;
+  setText($('#identity-name'), session.user.name);
   $('#identity-role').textContent = roleLabel[session.user.role];
 }
 
@@ -140,7 +144,7 @@ function renderShell() {
   $('#shop-admin-link').hidden = !isAdmin;
   for (const button of document.querySelectorAll('[data-view]')) {
     const view = button.dataset.view;
-    button.hidden = !isAdmin && ['users', 'audit'].includes(view);
+    button.hidden = !isAdmin && ['users', 'audit', 'checks'].includes(view);
     button.addEventListener('click', () => showView(view));
   }
   $('#logout').addEventListener('click', async (event) => {
@@ -157,11 +161,102 @@ function renderShell() {
       button.disabled = false;
     }
   });
-  showView(isAdmin ? 'users' : 'overview');
+  const adminViews = ['users', 'audit', 'checks'];
+  const defaultView = isAdmin
+    ? (adminViews.includes(requestedView) ? requestedView : 'users')
+    : (['overview', 'profile', 'sessions', 'activity', 'password'].includes(requestedView) ? requestedView : 'overview');
+  showView(defaultView);
 }
 
-const renderView = { users: renderUsers, audit: renderAudit, overview: renderOverview,
+const renderView = { users: renderUsers, audit: renderAudit, checks: renderChecks, overview: renderOverview,
   profile: renderProfile, sessions: renderSessions, activity: renderActivity, password: renderPassword };
+
+function renderChecks(messageNode) {
+  const run = $('#run-checks');
+  const save = $('#save-checks');
+  const rows = $('#check-rows');
+  const table = $('#check-table');
+  const summary = $('#check-summary');
+  const environment = $('#check-environment');
+  const dbNode = $('#sec-db');
+  const recordsNode = $('#sec-records');
+  const sessionsNode = $('#sec-sessions');
+  const cookieNode = $('#sec-cookie');
+  const failedNode = $('#sec-failed');
+  const lockedNode = $('#sec-locked');
+  const auditNode = $('#sec-audit');
+  const lastRunNode = $('#sec-last-run');
+  const originNode = $('#sec-origin');
+  const httpsBadge = $('#sec-https-badge');
+  const headersNode = $('#sec-headers');
+  const time = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'medium', timeZone: 'Asia/Ho_Chi_Minh' });
+  let report;
+
+  async function loadStatus() {
+    try {
+      const status = await api('/api/admin/security-status');
+      if (!dbNode.isConnected) return;
+      const { configuration: cfg, metrics } = status;
+      setText(dbNode, cfg.database === 'postgres' ? 'PostgreSQL' : 'SQLite (cục bộ)');
+      setText(recordsNode, `${metrics.totalUsers} tài khoản · ${metrics.totalProducts} sản phẩm · ${metrics.totalOrders} đơn`);
+      setText(sessionsNode, metrics.activeSessions);
+      setText(cookieNode, `Cookie: ${cfg.cookieName} (${cfg.secureCookie ? 'Secure + HttpOnly' : 'HttpOnly'})`);
+      setText(failedNode, metrics.failedLogins);
+      setText(lockedNode, `${metrics.lockedAccounts} tài khoản đang bị khóa`);
+      setText(auditNode, metrics.totalAudit);
+      setText(lastRunNode, metrics.lastCheck ? `Kiểm thử gần nhất: ${dateTime.format(metrics.lastCheck.created_at)}` : 'Chưa ghi nhận lần chạy');
+      setText(originNode, `Origin chuẩn: ${cfg.origin} · HSTS: ${cfg.hsts ? 'Bật' : 'Chỉ bật trên HTTPS'}`);
+      setText(httpsBadge, cfg.https ? 'HTTPS + Secure Cookie' : 'HTTP cục bộ');
+      httpsBadge.className = cfg.https ? 'pill pass' : 'pill';
+      headersNode.replaceChildren(...cfg.headers.map((header) => element('span', header, 'header-badge')));
+    } catch (error) {
+      if (dbNode.isConnected) notice(messageNode, error.message, true);
+    }
+  }
+
+  run.addEventListener('click', async () => {
+    run.disabled = true;
+    save.disabled = true;
+    table.hidden = true;
+    summary.textContent = 'Đang chạy 10 bài kiểm thử trong môi trường cô lập…';
+    notice(messageNode, '');
+    try {
+      report = await api('/api/admin/security-checks', { method: 'POST' });
+      if (!run.isConnected) return;
+      rows.replaceChildren();
+      report.results.forEach((item, index) => {
+        const row = rows.insertRow();
+        setText(row.insertCell(), index + 1);
+        for (const value of [item.name, item.purpose, item.input, item.response, `${time.format(new Date(item.startedAt))} · ${item.durationMs} ms`]) {
+          setText(row.insertCell(), value);
+        }
+        row.insertCell().append(element('span', item.result, item.result === 'PASS' ? 'pill pass' : 'pill fail'));
+      });
+      const passed = report.results.filter(({ result }) => result === 'PASS').length;
+      const failed = report.results.length - passed;
+      const totalMs = report.results.reduce((sum, item) => sum + item.durationMs, 0);
+      summary.textContent = `Kết quả thực tế: ${passed}/${report.results.length} PASS · ${failed} FAIL · Tổng thời lượng ${totalMs} ms`;
+      environment.textContent = `Môi trường kiểm thử: ${report.environment}. Máy chủ đang chạy: ${report.configuration.database} · ${report.configuration.origin} · Cookie ${report.configuration.cookieName} (Secure ${report.configuration.secureCookie ? 'bật' : 'tắt'}).`;
+      table.hidden = false;
+      save.disabled = false;
+      void loadStatus();
+    } catch (error) {
+      summary.textContent = 'Chưa có kết quả cho lần chạy này.';
+      notice(messageNode, error.message, true);
+    } finally { run.disabled = false; }
+  });
+  save.addEventListener('click', () => {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }));
+    const link = element('a');
+    link.href = url;
+    link.download = 'kiem-thu-bao-mat-lzon-poke.json';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+  void loadStatus();
+}
 
 function showView(view) {
   const area = $('#view');
@@ -173,6 +268,10 @@ function showView(view) {
   $('#section-label').textContent = viewLabel[view];
   notice(messageNode, '');
   area.replaceChildren(template(view));
+  area.classList.remove('view-enter');
+  // eslint-disable-next-line no-empty-function
+  void area.offsetHeight; // reflow để restart animation
+  area.classList.add('view-enter');
   area.querySelector('h1').focus();
   renderView[view](messageNode);
 }

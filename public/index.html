@@ -43,6 +43,7 @@
           <p class="overline" id="admin-label">QUẢN TRỊ</p>
           <button data-view="users" class="nav-button"><span aria-hidden="true">▦</span>Người dùng</button>
           <button data-view="audit" class="nav-button"><span aria-hidden="true">≡</span>Nhật ký hoạt động</button>
+          <button data-view="checks" class="nav-button"><span aria-hidden="true">◉</span>Kiểm thử bảo mật</button>
           <a id="shop-admin-link" class="nav-button" href="/shop-admin"><span aria-hidden="true">▤</span>Quản lý cửa hàng</a>
           <p class="overline">TÀI KHOẢN</p>
           <button data-view="overview" class="nav-button"><span aria-hidden="true">◈</span>Tổng quan</button>
@@ -115,7 +116,8 @@
       <div class="pagination"><p id="results-count" aria-live="polite"></p><div><button class="secondary" id="previous">Trang trước</button><button class="secondary" id="next">Trang sau</button></div></div>
     </div>
     <dialog id="edit-dialog" aria-labelledby="edit-title"><form id="edit-form" method="post">
-      <h2 id="edit-title">Cập nhật tài khoản</h2><p id="edit-email" class="muted"></p>
+      <h2 id="edit-title">Cập nhật tài khoản</h2>
+      <p id="edit-email" class="muted"></p>
       <p id="edit-notice" class="notice" aria-live="polite" hidden></p>
       <label>Vai trò<select name="role"><option value="member">Thành viên</option><option value="admin">Quản trị viên</option></select></label>
       <label>Trạng thái<select name="active"><option value="true">Hoạt động</option><option value="false">Đã khóa</option></select></label>
@@ -127,6 +129,59 @@
   <template id="audit-template">
     <div class="page-heading"><h1 tabindex="-1">Nhật ký hoạt động</h1><p class="muted">50 sự kiện gần nhất liên quan đến xác thực và quản trị tài khoản.</p></div>
     <div class="panel table-scroll"><table aria-label="Nhật ký hoạt động"><thead><tr><th>Sự kiện</th><th>Người thực hiện</th><th>Tài khoản liên quan</th><th>Thời gian</th></tr></thead><tbody id="audit-rows"></tbody></table></div>
+  </template>
+
+  <template id="checks-template">
+    <div class="page-heading">
+      <h1 tabindex="-1">Quản lý &amp; Kiểm thử bảo mật</h1>
+      <p class="muted">Giám sát cấu hình bảo mật thực tế của hệ thống và chạy trực tiếp 10 bài kiểm thử trong môi trường cô lập (không ảnh hưởng dữ liệu thật).</p>
+    </div>
+    <div class="stats security-stats" aria-label="Chỉ số bảo mật trực tiếp">
+      <div><span>Cơ sở dữ liệu</span><strong id="sec-db">—</strong><small id="sec-records" class="muted">Đang tải…</small></div>
+      <div><span>Phiên đang hoạt động</span><strong id="sec-sessions">—</strong><small id="sec-cookie" class="muted">—</small></div>
+      <div><span>Đăng nhập thất bại</span><strong id="sec-failed">—</strong><small id="sec-locked" class="muted">—</small></div>
+      <div><span>Nhật ký bảo mật</span><strong id="sec-audit">—</strong><small id="sec-last-run" class="muted">—</small></div>
+    </div>
+    <div class="panel security-panel" id="security-posture">
+      <div class="security-posture-head">
+        <div>
+          <h2>Cấu hình máy chủ &amp; Security Headers</h2>
+          <p id="sec-origin" class="muted">Đang kiểm tra cấu hình Origin và HTTPS…</p>
+        </div>
+        <span id="sec-https-badge" class="pill">Đang tải</span>
+      </div>
+      <div id="sec-headers" class="header-badges" aria-label="Các HTTP Security Headers đang kích hoạt"></div>
+    </div>
+    <div class="panel security-panel" id="check-controls">
+      <div class="check-toolbar">
+        <div>
+          <h2>Bộ 10 bài kiểm thử bảo mật thực tế</h2>
+          <p class="muted">Tự động khởi tạo máy chủ HTTP nội bộ và SQLite bộ nhớ riêng, gửi yêu cầu thực để kiểm chứng từng cơ chế phòng thủ và trả kết quả PASS/FAIL.</p>
+        </div>
+        <div class="check-actions">
+          <button id="run-checks" type="button" class="primary">Chạy 10 bài kiểm thử</button>
+          <button id="save-checks" type="button" class="secondary" disabled>Tải bằng chứng JSON</button>
+        </div>
+      </div>
+      <p id="check-summary" class="check-summary" role="status">Nhấn "Chạy 10 bài kiểm thử" để thực thi và thu thập bằng chứng trực tiếp.</p>
+      <p id="check-environment" class="muted"></p>
+    </div>
+    <div class="panel table-scroll" id="check-table" hidden>
+      <table aria-label="Kết quả 10 bài kiểm thử bảo mật">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Bài kiểm thử</th>
+            <th>Mục đích kiểm thử</th>
+            <th>Dữ liệu thử nghiệm</th>
+            <th>Phản hồi thực tế</th>
+            <th>Thời điểm &amp; thời lượng</th>
+            <th>Kết quả</th>
+          </tr>
+        </thead>
+        <tbody id="check-rows"></tbody>
+      </table>
+    </div>
   </template>
 
   <template id="profile-template">

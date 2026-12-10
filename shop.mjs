@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync } from 'node:fs';
-import { transaction, recordAudit } from './store.mjs';
+import { writeAudit } from './db.mjs';
 
 const seed = JSON.parse(readFileSync(new URL('./catalog.json', import.meta.url), 'utf8'));
 const imageFolder = new URL('./public/shop-images/', import.meta.url);
@@ -8,8 +8,8 @@ const orderStates = { pending: ['confirmed', 'cancelled'], awaiting_payment: ['p
   confirmed: ['shipping', 'cancelled'], shipping: ['completed'], completed: [], cancelled: [] };
 const paymentMethods = ['COD', 'BANK', 'QR_CODE', 'MOMO', 'CARD'];
 
-export function initializeShop(db) {
-  db.exec(`
+export async function initializeShop(db) {
+  if (db.engine === 'sqlite') await db.exec(`
     CREATE TABLE IF NOT EXISTS products (
       id INTEGER PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL, studio TEXT NOT NULL,
       description TEXT NOT NULL, price INTEGER NOT NULL CHECK(price > 0),
@@ -35,11 +35,10 @@ export function initializeShop(db) {
       product_id INTEGER NOT NULL REFERENCES products(id), PRIMARY KEY(user_id, product_id)
     ) STRICT;
   `);
-  transaction(db, () => {
-    if (db.prepare('SELECT 1 FROM products LIMIT 1').get()) return;
-    const insert = db.prepare(`INSERT INTO products (name, category, studio, description, price, old_price,
-      stock, rating, reviews, sku, size_label, image, featured) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-    for (const product of seed) insert.run(...product);
+  await db.transaction(async () => {
+    if (await db.get('SELECT 1 FROM products LIMIT 1')) return;
+    for (const product of seed) await db.run(`INSERT INTO products (name, category, studio, description, price, old_price,
+      stock, rating, reviews, sku, size_label, image, featured) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, ...product);
   });
 }
 
@@ -47,24 +46,25 @@ export function shopRoutes(db, { fail, readJson, requireSession }) {
   const text = (value) => typeof value === 'string' ? value.trim() : '';
   const integer = (value, min, max) => Number.isSafeInteger(value) && value >= min && value <= max;
   const isId = (value) => integer(value, 1, Number.MAX_SAFE_INTEGER);
-  const productById = db.prepare('SELECT * FROM products WHERE id = ?');
-  const orderById = db.prepare('SELECT * FROM shop_orders WHERE id = ?');
-  const orderItems = db.prepare('SELECT product_id, name, price, quantity FROM shop_order_items WHERE order_id = ? ORDER BY product_id');
+  const productById = (id) => db.get('SELECT * FROM products WHERE id = ?', id);
+  const orderById = (id) => db.get('SELECT * FROM shop_orders WHERE id = ?', id);
+  const orderItems = (id) => db.all('SELECT product_id, name, price, quantity FROM shop_order_items WHERE order_id = ? ORDER BY product_id', id);
 
-  function quote(items, coupon) {
+  async function quote(items, coupon) {
     if (!Array.isArray(items) || !integer(items.length, 1, 30)) fail(400, 'Giỏ hàng cần có từ 1 đến 30 sản phẩm.');
     const seen = new Set();
-    const lines = items.map((item) => {
+    const lines = [];
+    for (const item of items) {
       const { id, quantity } = item ?? {};
       if (!isId(id) || !integer(quantity, 1, 99) || seen.has(id)) fail(400, 'Giỏ hàng có số lượng không hợp lệ.');
       seen.add(id);
-      const product = productById.get(id);
+      const product = await productById(id);
       if (!product || product.archived || quantity > product.stock) {
         const subject = product ? ` của ${product.name}` : '';
         fail(409, `Tồn kho${subject} đã thay đổi. Hãy cập nhật giỏ hàng.`);
       }
-      return { id, name: product.name, image: product.image, quantity, price: product.price };
-    });
+      lines.push({ id, name: product.name, image: product.image, quantity, price: product.price });
+    }
     const subtotal = lines.reduce((sum, item) => sum + item.quantity * item.price, 0);
     const code = text(coupon).toUpperCase();
     let discount = 0;
@@ -77,15 +77,15 @@ export function shopRoutes(db, { fail, readJson, requireSession }) {
   }
 
   function authenticatedWrite(sessionId, operation, admin = false) {
-    return transaction(db, () => {
-      const { user } = requireSession(sessionId);
+    return db.transaction(async () => {
+      const { user } = await requireSession(sessionId);
       if (admin && user.role !== 'admin') fail(403, 'Khu vực này dành cho quản trị viên.');
       return operation(user);
     });
   }
 
   return new Map([
-    ['GET /api/shop/products', ({ url }) => {
+    ['GET /api/shop/products', async ({ url }) => {
       const category = text(url.searchParams.get('category')).slice(0, 100);
       const q = text(url.searchParams.get('q')).slice(0, 100);
       const min = Number(url.searchParams.get('min') || 0);
@@ -94,28 +94,28 @@ export function shopRoutes(db, { fail, readJson, requireSession }) {
       const sorts = { featured: 'featured DESC, id DESC', newest: 'id DESC', low: 'price ASC, id DESC', high: 'price DESC, id DESC' };
       const key = url.searchParams.get('sort');
       const sort = Object.hasOwn(sorts, key) ? sorts[key] : sorts.featured;
-      const products = db.prepare(`SELECT * FROM products WHERE archived = 0 AND (? = '' OR category = ?)
+      const products = await db.all(`SELECT * FROM products WHERE archived = 0 AND (? = '' OR category = ?)
         AND price BETWEEN ? AND ? AND instr(fold_search(name || ' ' || studio || ' ' || sku), fold_search(?)) > 0
-        ORDER BY ${sort}`).all(category, category, min, max, q);
-      const categories = db.prepare('SELECT DISTINCT category FROM products WHERE archived = 0 ORDER BY category').all().map((row) => row.category);
+        ORDER BY ${sort}`, category, category, min, max, q);
+      const categories = (await db.all('SELECT DISTINCT category FROM products WHERE archived = 0 ORDER BY category')).map((row) => row.category);
       return { products, categories };
     }],
-    ['GET /api/shop/product', ({ url }) => {
+    ['GET /api/shop/product', async ({ url }) => {
       const id = Number(url.searchParams.get('id'));
-      const product = isId(id) ? productById.get(id) : null;
+      const product = isId(id) ? await productById(id) : null;
       if (!product || product.archived) fail(404, 'Không tìm thấy sản phẩm.');
       return { product };
     }],
-    ['GET /api/shop/wishlist', ({ user }) => ({ products: db.prepare(`SELECT p.* FROM wishlist w
-      JOIN products p ON p.id = w.product_id WHERE w.user_id = ? AND p.archived = 0 ORDER BY p.id DESC`).all(user.id) })],
+    ['GET /api/shop/wishlist', async ({ user }) => ({ products: await db.all(`SELECT p.* FROM wishlist w
+      JOIN products p ON p.id = w.product_id WHERE w.user_id = ? AND p.archived = 0 ORDER BY p.id DESC`, user.id) })],
     ['PUT /api/shop/wishlist', async ({ req, sessionId }) => {
       const { id, saved } = await readJson(req);
       if (!isId(id) || typeof saved !== 'boolean') fail(400, 'Yêu cầu lưu sản phẩm không hợp lệ.');
-      return authenticatedWrite(sessionId, (user) => {
-        const product = productById.get(id);
+      return authenticatedWrite(sessionId, async (user) => {
+        const product = await productById(id);
         if (!product || product.archived) fail(404, 'Không tìm thấy sản phẩm.');
-        if (saved) db.prepare('INSERT OR IGNORE INTO wishlist VALUES (?, ?)').run(user.id, id);
-        else db.prepare('DELETE FROM wishlist WHERE user_id = ? AND product_id = ?').run(user.id, id);
+        if (saved) await db.run('INSERT INTO wishlist VALUES (?, ?) ON CONFLICT DO NOTHING', user.id, id);
+        else await db.run('DELETE FROM wishlist WHERE user_id = ? AND product_id = ?', user.id, id);
         return { saved };
       });
     }],
@@ -130,55 +130,54 @@ export function shopRoutes(db, { fail, readJson, requireSession }) {
         !paymentMethods.includes(method) || typeof requestKey !== 'string' || !/^[0-9a-f-]{36}$/.test(requestKey)) {
         fail(400, 'Kiểm tra tên, số điện thoại, địa chỉ và phương thức thanh toán.');
       }
-      return authenticatedWrite(sessionId, (user) => {
-        const previous = db.prepare('SELECT id FROM shop_orders WHERE user_id = ? AND request_key = ?').get(user.id, requestKey);
+      return authenticatedWrite(sessionId, async (user) => {
+        const previous = await db.get('SELECT id FROM shop_orders WHERE user_id = ? AND request_key = ?', user.id, requestKey);
         if (previous) return { id: previous.id };
-        const totals = quote(items, coupon);
+        const totals = await quote(items, coupon);
         const status = method === 'COD' ? 'pending' : 'awaiting_payment';
-        const { lastInsertRowid: id } = db.prepare(`INSERT INTO shop_orders (user_id, request_key, customer_name, email,
+        const { id } = await db.get(`INSERT INTO shop_orders (user_id, request_key, customer_name, email,
           phone, address, note, method, status, payment, subtotal, discount, total, coupon, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'unpaid', ?, ?, ?, ?, ?)`).run(user.id, requestKey, text(name), user.email,
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'unpaid', ?, ?, ?, ?, ?) RETURNING id`, user.id, requestKey, text(name), user.email,
           text(phone), text(address), text(note), method, status, totals.subtotal, totals.discount, totals.total, totals.coupon, Date.now());
-        const itemInsert = db.prepare('INSERT INTO shop_order_items VALUES (?, ?, ?, ?, ?)');
-        const reserve = db.prepare('UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?');
         for (const item of totals.lines) {
-          if (!reserve.run(item.quantity, item.id, item.quantity).changes) fail(409, 'Tồn kho vừa thay đổi.');
-          itemInsert.run(id, item.id, item.name, item.price, item.quantity);
+          const stock = await db.run('UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?', item.quantity, item.id, item.quantity);
+          if (!stock.changes) fail(409, 'Tồn kho vừa thay đổi.');
+          await db.run('INSERT INTO shop_order_items VALUES (?, ?, ?, ?, ?)', id, item.id, item.name, item.price, item.quantity);
         }
-        recordAudit(db, 'order_created', user.email, user.email);
+        await writeAudit(db, 'order_created', user.email, user.email);
         return { id };
       });
     }],
-    ['GET /api/shop/orders', ({ user }) => ({ orders: db.prepare(`SELECT id, status, payment, method, total, created_at
-      FROM shop_orders WHERE user_id = ? ORDER BY id DESC LIMIT 100`).all(user.id) })],
-    ['GET /api/shop/order', ({ user, url }) => {
+    ['GET /api/shop/orders', async ({ user }) => ({ orders: await db.all(`SELECT id, status, payment, method, total, created_at
+      FROM shop_orders WHERE user_id = ? ORDER BY id DESC LIMIT 100`, user.id) })],
+    ['GET /api/shop/order', async ({ user, url }) => {
       const id = Number(url.searchParams.get('id'));
-      const order = isId(id) ? db.prepare('SELECT * FROM shop_orders WHERE id = ? AND user_id = ?').get(id, user.id) : null;
+      const order = isId(id) ? await db.get('SELECT * FROM shop_orders WHERE id = ? AND user_id = ?', id, user.id) : null;
       if (!order) fail(404, 'Không tìm thấy đơn hàng.');
       const { request_key, user_id, ...details } = order;
-      return { order: details, items: orderItems.all(id) };
+      return { order: details, items: await orderItems(id) };
     }],
     ['POST /api/shop/payment', async ({ req, sessionId }) => {
       const { id } = await readJson(req);
       if (!isId(id)) fail(400, 'Mã đơn hàng không hợp lệ.');
-      return authenticatedWrite(sessionId, (user) => {
-        const order = orderById.get(id);
+      return authenticatedWrite(sessionId, async (user) => {
+        const order = await orderById(id);
         if (!order || order.user_id !== user.id) fail(404, 'Không tìm thấy đơn hàng.');
         if (order.status !== 'awaiting_payment' || order.payment !== 'unpaid') fail(409, 'Đơn không chờ thanh toán.');
-        db.prepare("UPDATE shop_orders SET status = 'pending', payment = 'demo' WHERE id = ?").run(id);
-        recordAudit(db, 'payment_demo', user.email, user.email);
+        await db.run("UPDATE shop_orders SET status = 'pending', payment = 'demo' WHERE id = ?", id);
+        await writeAudit(db, 'payment_demo', user.email, user.email);
         return { ok: true };
       });
     }],
-    ['GET /api/admin/shop', () => ({
-      products: db.prepare('SELECT * FROM products ORDER BY archived, id DESC').all(), images,
-      orders: db.prepare(`SELECT id, customer_name, email, phone, address, note, method, status, payment, total,
-        created_at FROM shop_orders ORDER BY id DESC LIMIT 100`).all()
-        .map((order) => ({ ...order, items: orderItems.all(order.id), transitions: orderStates[order.status] })),
+    ['GET /api/admin/shop', async () => ({
+      products: await db.all('SELECT * FROM products ORDER BY archived, id DESC'), images,
+      orders: await Promise.all((await db.all(`SELECT id, customer_name, email, phone, address, note, method, status, payment, total,
+        created_at FROM shop_orders ORDER BY id DESC LIMIT 100`))
+        .map(async (order) => ({ ...order, items: await orderItems(order.id), transitions: orderStates[order.status] }))),
       stats: {
-        products: db.prepare('SELECT count(*) AS count FROM products WHERE archived = 0').get().count,
-        orders: db.prepare('SELECT count(*) AS count FROM shop_orders').get().count,
-        pending: db.prepare("SELECT count(*) AS count FROM shop_orders WHERE status = 'pending'").get().count,
+        products: (await db.get('SELECT count(*) AS count FROM products WHERE archived = 0')).count,
+        orders: (await db.get('SELECT count(*) AS count FROM shop_orders')).count,
+        pending: (await db.get("SELECT count(*) AS count FROM shop_orders WHERE status = 'pending'")).count,
       },
     })],
     ['PUT /api/admin/products', async ({ req, sessionId }) => {
@@ -189,31 +188,35 @@ export function shopRoutes(db, { fail, readJson, requireSession }) {
         studio.length > 100 || description.length > 3000 || !sku || sku.length > 80 || size.length > 80 ||
         !integer(price, 1, 1_000_000_000) || !integer(old_price, 0, 1_000_000_000) || !integer(stock, 0, 100_000) ||
         !images.includes(image) || typeof featured !== 'boolean' || typeof archived !== 'boolean') fail(400, 'Kiểm tra thông tin sản phẩm.');
-      return authenticatedWrite(sessionId, (user) => {
-        const duplicate = db.prepare('SELECT id FROM products WHERE sku = ? COLLATE NOCASE').get(sku);
+      return authenticatedWrite(sessionId, async (user) => {
+        const duplicate = await db.get('SELECT id FROM products WHERE lower(sku) = lower(?)', sku);
         if (duplicate && duplicate.id !== id) fail(409, 'SKU đã tồn tại.');
         const values = [name, category, studio, description, price, old_price, stock, sku, size, image, Number(featured), Number(archived)];
-        if (id === null) db.prepare(`INSERT INTO products (name, category, studio, description, price, old_price, stock,
-          sku, size_label, image, featured, archived) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(...values);
-        else if (!db.prepare(`UPDATE products SET name=?, category=?, studio=?, description=?, price=?, old_price=?,
-          stock=?, sku=?, size_label=?, image=?, featured=?, archived=? WHERE id=?`).run(...values, id).changes) fail(404, 'Không tìm thấy sản phẩm.');
-        recordAudit(db, 'product_updated', user.email);
+        if (id === null) await db.run(`INSERT INTO products (name, category, studio, description, price, old_price, stock,
+          sku, size_label, image, featured, archived) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, ...values);
+        else {
+          const updated = await db.run(`UPDATE products SET name=?, category=?, studio=?, description=?, price=?, old_price=?,
+            stock=?, sku=?, size_label=?, image=?, featured=?, archived=? WHERE id=?`, ...values, id);
+          if (!updated.changes) fail(404, 'Không tìm thấy sản phẩm.');
+        }
+        await writeAudit(db, 'product_updated', user.email);
         return { ok: true };
       }, true);
     }],
     ['PATCH /api/admin/orders', async ({ req, sessionId }) => {
       const { id, status } = await readJson(req);
       if (!isId(id) || typeof status !== 'string') fail(400, 'Mã đơn hoặc trạng thái không hợp lệ.');
-      return authenticatedWrite(sessionId, (user) => {
-        const order = orderById.get(id);
+      return authenticatedWrite(sessionId, async (user) => {
+        const order = await orderById(id);
         if (!order) fail(404, 'Không tìm thấy đơn hàng.');
         if (!orderStates[order.status].includes(status)) fail(409, 'Không thể chuyển sang trạng thái này.');
         if (status === 'cancelled') {
-          const restore = db.prepare('UPDATE products SET stock = stock + ? WHERE id = ?');
-          for (const item of orderItems.all(id)) restore.run(item.quantity, item.product_id);
+          for (const item of await orderItems(id)) {
+            await db.run('UPDATE products SET stock = stock + ? WHERE id = ?', item.quantity, item.product_id);
+          }
         }
-        db.prepare('UPDATE shop_orders SET status = ? WHERE id = ?').run(status, id);
-        recordAudit(db, 'order_status_updated', user.email, order.email);
+        await db.run('UPDATE shop_orders SET status = ? WHERE id = ?', status, id);
+        await writeAudit(db, 'order_status_updated', user.email, order.email);
         return { ok: true };
       }, true);
     }],

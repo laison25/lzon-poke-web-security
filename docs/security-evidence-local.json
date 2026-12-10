@@ -1,0 +1,95 @@
+﻿{
+  "environment": "SQLite :memory: cô lập · HTTP loopback nội bộ · cấu hình Origin HTTPS",
+  "results": [
+    {
+      "name": "SQL Injection",
+      "purpose": "Kiểm chứng tìm kiếm sản phẩm và đăng nhập dùng truy vấn tham số hóa, không bị tiêm lệnh SQL.",
+      "input": "q = \"' OR '1'='1\", login email = \"' OR '1'='1' --\", và studio hợp lệ \"O'Reilly\".",
+      "response": "Tìm \"' OR '1'='1\": HTTP 200 (0 kết quả); Đăng nhập SQLi: HTTP 401 (không cấp cookie); Tìm \"O'Reilly\": HTTP 200 (1 kết quả, id=1).",
+      "startedAt": "2026-12-10T11:15:51.085Z",
+      "durationMs": 6,
+      "result": "PASS"
+    },
+    {
+      "name": "Cross-Site Scripting (XSS)",
+      "purpose": "Kiểm chứng payload HTML/JS lưu qua API bị vô hiệu hóa khi render bằng setText, kèm CSP chặn inline script.",
+      "input": "Lưu và render tên \"<img src=x onerror=alert(1)> & <script>alert(1)</script>\" vào DOM thật.",
+      "response": "PATCH/GET /api/me: 200/200; phần tử con DOM: 0; HTML đã escape: true; CSP script-src 'self' (không unsafe-inline): true.",
+      "startedAt": "2026-12-10T11:15:51.091Z",
+      "durationMs": 8,
+      "result": "PASS"
+    },
+    {
+      "name": "Cross-Site Request Forgery (CSRF)",
+      "purpose": "Kiểm chứng thao tác ghi dữ liệu yêu cầu đồng thời đúng Origin và X-CSRF-Token gắn với phiên.",
+      "input": "Gửi PATCH /api/me: thiếu token, token của phiên khác, Origin lạ (https://evil.example.test) và hợp lệ.",
+      "response": "Thiếu token: HTTP 403; Token phiên khác: HTTP 403; Origin lạ: HTTP 403; Hợp lệ: HTTP 200.",
+      "startedAt": "2026-12-10T11:15:51.099Z",
+      "durationMs": 5,
+      "result": "PASS"
+    },
+    {
+      "name": "Brute Force",
+      "purpose": "Kiểm chứng giới hạn đăng nhập sai qua POST /api/login (10 lần/15 phút) trả HTTP 429 và mở lại sau cửa sổ.",
+      "input": "Gửi 10 lượt sai mật khẩu + lượt thứ 11 đúng mật khẩu tới POST /api/login; kiểm tra hết cửa sổ 15 phút.",
+      "response": "10/10 lượt sai trả HTTP 401; lượt 11 (đúng mật khẩu) bị chặn HTTP 429; ghi audit 10 lần; mở lại sau 15 phút: true.",
+      "startedAt": "2026-12-10T11:15:51.105Z",
+      "durationMs": 2085,
+      "result": "PASS"
+    },
+    {
+      "name": "Password Hashing",
+      "purpose": "Kiểm chứng mật khẩu băm bằng scrypt (N=32768, r=8, p=3) với salt ngẫu nhiên 16 byte riêng và không lộ qua API.",
+      "input": "Hai tài khoản dùng cùng mật khẩu ngẫu nhiên; kiểm tra cột password_hash, xác minh đúng/sai và GET /api/me.",
+      "response": "Định dạng salt(16B):scrypt(64B) hợp lệ: true; Salt/hash khác nhau: true; Xác minh đúng/sai: true/false; Ẩn khỏi API: true.",
+      "startedAt": "2026-12-10T11:15:53.190Z",
+      "durationMs": 384,
+      "result": "PASS"
+    },
+    {
+      "name": "Role-Based Access Control (RBAC)",
+      "purpose": "Kiểm chứng phân quyền /api/admin/* theo vai trò (khách, thành viên, quản trị viên) và chặn tự gán role admin.",
+      "input": "Đăng ký kèm role=\"admin\"; gọi /api/admin/users, /api/admin/shop, /api/admin/audit, /api/admin/security-status theo 3 vai trò.",
+      "response": "Đăng ký role=\"admin\" bị ép về \"member\"; Khách: 401; Thành viên (users/shop/audit/status): 403/403/403/403; Quản trị viên: 200.",
+      "startedAt": "2026-12-10T11:15:53.574Z",
+      "durationMs": 580,
+      "result": "PASS"
+    },
+    {
+      "name": "Session Security",
+      "purpose": "Kiểm chứng token phiên được băm SHA-256 trong CSDL, xoay vòng khi đăng nhập lại và thu hồi triệt để khi đăng xuất.",
+      "input": "Đăng nhập tạo phiên 1, kiểm tra bảng sessions, đăng nhập đè tạo phiên 2, đăng xuất và thử tái sử dụng cookie cũ.",
+      "response": "Lưu bản rõ: false; Lưu SHA-256: true; Xoay vòng phiên: true; Trước/Đăng xuất/Sau: 200/200/401; Xóa cookie & DB: true/true.",
+      "startedAt": "2026-12-10T11:15:54.154Z",
+      "durationMs": 380,
+      "result": "PASS"
+    },
+    {
+      "name": "Cookie Security",
+      "purpose": "Kiểm chứng cờ bảo mật của cookie phiên và toàn bộ Security Headers khi chạy cấu hình HTTPS.",
+      "input": "Đọc trực tiếp Set-Cookie và HTTP Security Headers từ phản hồi đăng nhập trên Origin HTTPS.",
+      "response": "Cookie: __Host-vilock (Path=/, HttpOnly, SameSite=Lax, Secure, không Domain); HSTS=true, CSP=true, nosniff=true, X-Frame=DENY:true, Referrer=true, Permissions=true, COOP/CORP=true/true.",
+      "startedAt": "2026-12-10T11:15:54.533Z",
+      "durationMs": 0,
+      "result": "PASS"
+    },
+    {
+      "name": "Insecure Direct Object References (IDOR)",
+      "purpose": "Kiểm chứng quyền sở hữu tài nguyên: người dùng khác không thể đọc đơn, thanh toán đơn hay thu hồi phiên của nạn nhân.",
+      "input": "Tài khoản A tạo đơn QR_CODE; B thử GET /api/shop/order, POST /api/shop/payment và DELETE /api/me/sessions của A.",
+      "response": "Tạo đơn A: 200; A đọc đơn: 200; B đọc đơn A: 404; B thanh toán đơn A: 404; B thu hồi phiên A: 404.",
+      "startedAt": "2026-12-10T11:15:54.534Z",
+      "durationMs": 9,
+      "result": "PASS"
+    },
+    {
+      "name": "Input Validation",
+      "purpose": "Kiểm chứng API kiểm tra kiểu/miền giá trị, độ dài mật khẩu, Content-Type JSON và bỏ qua giá giả mạo từ client.",
+      "input": "Gửi số lượng 0 & -2, khoảng giá min>max, mật khẩu ngắn, text/plain và giỏ giả mạo price=1.",
+      "response": "SL 0/-2: 400/400; min>max: 400; MK ngắn: 400; text/plain: 415; Giả price=1 vẫn tính giá DB (6400000đ): true.",
+      "startedAt": "2026-12-10T11:15:54.542Z",
+      "durationMs": 13,
+      "result": "PASS"
+    }
+  ]
+}

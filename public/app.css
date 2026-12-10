@@ -18,7 +18,7 @@ body { margin: 0; }
 h1, h2, p { margin: 0; }
 h1, h2 { line-height: 1.15; letter-spacing: -.035em; }
 h1 { font-size: clamp(1.9rem, 4vw, 2.55rem); }
-h2 { font-size: 1.5rem; }
+h2 { font-size: 1.35rem; }
 button, input, select { font: inherit; }
 button { cursor: pointer; }
 a.brand, a.nav-button { color: inherit; text-decoration: none; }
@@ -82,9 +82,10 @@ input::placeholder { color: #536c84; }
 .page-heading { margin-bottom: 1.4rem; }
 .page-heading p { margin-top: .55rem; }
 .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .9rem; margin-bottom: 1.15rem; }
+.security-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .stats > div, .panel { background: var(--surface); border: 1px solid var(--line); border-radius: .9rem; }
 .stats > div { padding: 1.05rem 1.15rem; color: var(--muted); }
-.stats strong { display: block; color: var(--ink); font-size: 2rem; }
+.stats strong { display: block; color: var(--ink); font-size: 1.85rem; line-height: 1.2; margin: .2rem 0; }
 .filters { grid-template-columns: minmax(10rem, 2fr) repeat(2, minmax(8rem, 1fr)) auto; align-items: end; padding: 1rem; gap: .7rem; }
 .filters button { min-height: 2.85rem; }
 .table-scroll { overflow-x: auto; }
@@ -95,8 +96,9 @@ td { font-size: .9375rem; }
 td small { display: block; overflow-wrap: anywhere; }
 .person { display: flex; align-items: center; gap: .65rem; min-width: 10rem; }
 .person strong { overflow-wrap: anywhere; }
-.pill { display: inline-block; border-radius: 2rem; background: #dcefff; color: #194a75; padding: .22rem .62rem; font-size: .875rem; font-weight: 650; white-space: nowrap; }
-.pill.inactive { background: #f6e8e5; color: #842c26; }
+.pill { display: inline-block; border-radius: 2rem; background: #dcefff; color: #194a75; padding: .22rem .68rem; font-size: .84rem; font-weight: 700; white-space: nowrap; }
+.pill.pass { background: #e3f7ec; color: #0e6b3e; }
+.pill.inactive, .pill.fail { background: #fdecea; color: #9c221b; }
 .pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .55rem; padding: .75rem 1rem; color: var(--muted); }
 .pagination div, .actions { display: flex; gap: .5rem; }
 .settings { padding: clamp(1rem, 3vw, 1.6rem); max-width: 35rem; }
@@ -110,11 +112,36 @@ td small { display: block; overflow-wrap: anywhere; }
 .account-link strong { color: var(--brand); display: block; }
 .account-link span { display: block; color: var(--muted); margin-top: .25rem; }
 .account-link:hover { border-color: #84b5de; background: #edf7ff; }
+
+.security-panel { padding: clamp(1rem, 3vw, 1.5rem); margin-bottom: 1rem; display: grid; gap: .85rem; }
+.security-posture-head, .check-toolbar { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; justify-content: space-between; }
+.security-posture-head p, .check-toolbar p { margin-top: .3rem; max-width: 48rem; }
+.header-badges { display: flex; flex-wrap: wrap; gap: .45rem; }
+.header-badge { display: inline-block; padding: .22rem .6rem; border-radius: .45rem; background: #f2f8ff; border: 1px solid var(--line); color: var(--brand-dark); font-size: .82rem; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.check-actions { display: flex; flex-wrap: wrap; gap: .6rem; }
+.check-summary { font-weight: 700; color: var(--ink); }
+#check-table table { min-width: 64rem; }
+#check-table td { vertical-align: top; }
+#check-table td:nth-child(2) { font-weight: 700; white-space: nowrap; }
+
 dialog { width: min(calc(100% - 2rem), 29rem); padding: 1.5rem; border: 1px solid var(--line); border-radius: .9rem; color: var(--ink); }
 dialog::backdrop { background: #17345099; }
 dialog .notice { margin: 0; }
 .actions { justify-content: flex-end; }
 
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.view-enter { animation: fadeInUp 220ms ease both; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  .view-enter { animation: none; opacity: 1; }
+}
+
+@media (max-width: 1020px) {
+  .security-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media (max-width: 890px) {
   .dashboard { grid-template-columns: 1fr; }
   .sidebar { gap: .8rem; padding: 1rem; }
