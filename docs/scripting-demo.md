@@ -1,12 +1,12 @@
 # Phát triển kịch bản mở rộng chức năng và hỗ trợ khách hàng cho website bán mô hình Lzon Poke
 
-**Môn Ngôn ngữ kịch bản** dùng JavaScript ở cả trình duyệt và Node.js. Trợ lý mặc định hoạt động theo quy tắc. Thành viên có lịch sử riêng và có thể bật Gemini khi máy chủ đã cấu hình khóa API.
+**Môn Ngôn ngữ kịch bản** dùng JavaScript ở cả trình duyệt và Node.js. Thành viên có lịch sử riêng và được tự động bật tư vấn Gemini khi máy chủ đã cấu hình khóa API. Khách chưa đăng nhập dùng kịch bản nội bộ.
 
 ## Trình diễn các chức năng mở rộng
 
 1. Xem một mô hình rồi mở **Gợi ý cho bạn** bên dưới hoặc về trang chủ. Giải thích trọng số cho danh mục, studio, khoảng giá và hành vi trong [insights.js](../public/insights.js).
 2. Đăng nhập, hỏi giá, tải lại trang rồi mở chat. Thẻ sản phẩm truy vấn lại giá và kho. Dùng tài khoản thử để trình diễn xóa lịch sử. Xem [customer.mjs](../customer.mjs).
-3. Khi máy chủ có khóa, bật **Tư vấn Gemini** và hỏi “Mình cần quà màu hồng để bàn, mẫu nào hợp?”. Phân biệt nhãn Gemini với lời đáp dự phòng. Khi chưa cấu hình, dùng kịch bản nội bộ. Xem [gemini.mjs](../gemini.mjs).
+3. Khi máy chủ có khóa, mở chat sau khi đăng nhập, kiểm tra dòng **Tư vấn Gemini · Đang bật** rồi hỏi “Mình cần quà màu hồng để bàn, mẫu nào hợp?”. Phân biệt nhãn Gemini dưới câu trả lời với lời đáp dự phòng. Xem [gemini.mjs](../gemini.mjs).
 4. Dùng tài khoản quản trị vào **/shop-admin → Sắp hết hàng**. Trên bản cục bộ, thử chỉnh tồn kho từ 4 lên 5 để thấy mẫu biến mất khỏi cảnh báo.
 5. Chuyển một đơn COD thử trên máy qua xác nhận, đang giao, hoàn tất. Vào **Doanh thu**, chọn tháng đặt đơn, đối chiếu biểu đồ và tổng trong tệp Excel, PDF. Chuyển sang **Theo tháng** để đối chiếu cả năm. Xem [reports.mjs](../reports.mjs).
 

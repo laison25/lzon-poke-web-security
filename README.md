@@ -37,7 +37,7 @@ Chi tiết 9 bảng, bao gồm `chat_turns`, `product_views` và sơ đồ ERD c
 - Trong **Hỏi Lzon Poke**, thành viên có thể xem lại 20 lượt gần nhất và chọn **Xóa lịch sử**. Các thẻ được cập nhật giá và tồn kho khi tải lại.
 - Mở **/shop-admin → Sắp hết hàng** để lọc mẫu còn dưới 5 sản phẩm. Mở **Doanh thu** để chọn ngày trong tháng hoặc tháng trong năm, tải Excel và PDF. Báo cáo tính tổng sau giảm giá của đơn hoàn tất theo ngày đặt (UTC+7), ghi rõ phần mô phỏng.
 - Để bật AI, đặt `GEMINI_API_KEY` trong Environment của Render, lưu và triển khai lại. Có thể đổi `GEMINI_MODEL` (mặc định `gemini-3.1-flash-lite`). Không lưu khóa trong Git. Trên máy có thể dùng `node --env-file=.env server.mjs` với APP_ORIGIN cục bộ. Xem [Google AI Studio](https://aistudio.google.com/apikey) và [API generateContent](https://ai.google.dev/api/generate-content).
-- Sau khi đăng nhập, chọn **Tư vấn Gemini** để gửi câu hỏi tư vấn cùng thông tin công khai của tối đa 60 mẫu còn hàng tới Google. Không nhập thông tin riêng tư. Kịch bản nội bộ xử lý tra cứu đơn và chính sách. Giới hạn 12 yêu cầu AI mỗi tài khoản và 100 yêu cầu toàn máy chủ trong 15 phút. Khi quá giới hạn, lỗi hoặc quá 10 giây, dùng lại kịch bản.
+- Khi máy chủ có khóa, chat tự bật **Tư vấn Gemini** cho thành viên đã đăng nhập. Câu hỏi tư vấn cùng thông tin công khai của tối đa 60 mẫu còn hàng được gửi tới Google. Không nhập thông tin riêng tư. Kịch bản nội bộ xử lý tra cứu đơn và chính sách. Giới hạn 12 yêu cầu AI mỗi tài khoản và 100 yêu cầu toàn máy chủ trong 15 phút. Khi quá giới hạn, lỗi hoặc quá 10 giây, dùng lại kịch bản.
 
 ---
 

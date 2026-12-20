@@ -8,18 +8,19 @@ export function setupSupport({ api, link, node, photo, formatMoney, statusLabels
   const buttons = panel.querySelectorAll('.chat-tools button');
   const contact = panel.querySelector('#chat-contact');
   const clear = panel.querySelector('#chat-clear');
-  const ai = panel.querySelector('#use-gemini');
+  const mode = panel.querySelector('#chat-mode');
   const info = panel.querySelector('#chat-info');
   const defaultInfo = info.textContent;
   const welcome = log.firstElementChild;
   const historyPath = '/api/me/support';
   let busy = false;
   let loaded = false;
+  let useGemini = false;
 
   function lock(value) {
     busy = value;
     for (const button of buttons) button.disabled = value;
-    clear.disabled = ai.disabled = value;
+    clear.disabled = value;
   }
 
   async function loadHistory() {
@@ -28,9 +29,11 @@ export function setupSupport({ api, link, node, photo, formatMoney, statusLabels
     info.textContent = 'Đang tải lịch sử…';
     try {
       const { turns, aiAvailable } = await api(historyPath);
-      ai.parentElement.hidden = !aiAvailable;
-      panel.querySelector('#chat-mode').hidden = aiAvailable;
-      info.textContent = defaultInfo;
+      useGemini = aiAvailable === true;
+      mode.textContent = useGemini ? 'Tư vấn Gemini · Đang bật' : 'Lịch sử của bạn';
+      info.textContent = useGemini
+        ? 'Câu hỏi tư vấn được gửi tới Google. Shop lưu 20 lượt gần nhất. Đừng nhập thông tin cá nhân.'
+        : defaultInfo;
       for (const turn of turns) {
         const reply = node('div', undefined, 'chat-reply');
         if (turn.reply.action === 'orders') {
@@ -45,9 +48,6 @@ export function setupSupport({ api, link, node, photo, formatMoney, statusLabels
     finally { lock(false); }
   }
 
-  ai.addEventListener('change', () => {
-    info.textContent = ai.checked ? 'Câu hỏi tư vấn sẽ gửi tới Google. Không nhập thông tin cá nhân.' : defaultInfo;
-  });
   clear.addEventListener('click', async () => {
     if (busy || !confirm('Xóa lịch sử trò chuyện của bạn trên mọi thiết bị?')) return;
     lock(true);
@@ -55,7 +55,7 @@ export function setupSupport({ api, link, node, photo, formatMoney, statusLabels
       await api(historyPath, 'DELETE');
       log.replaceChildren(welcome);
       input.value = '';
-    } catch (error) { info.textContent = error.message; }
+    } catch (error) { log.append(node('div', error.message, 'chat-reply')); }
     finally { lock(false); }
   });
 
@@ -127,7 +127,7 @@ export function setupSupport({ api, link, node, photo, formatMoney, statusLabels
     while (log.childElementCount > 41) log.children[1].remove();
     log.scrollTop = log.scrollHeight;
     try {
-      const result = await api(signedIn ? historyPath : '/api/shop/support', 'POST', { message, ai: ai.checked });
+      const result = await api(signedIn ? historyPath : '/api/shop/support', 'POST', { message, ai: useGemini });
       if (result.action === 'orders') {
         await showOrders(reply, result.id);
       } else {
