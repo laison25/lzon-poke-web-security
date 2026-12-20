@@ -407,13 +407,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const { port, origin } = runtimeConfig(process.env);
     const db = await openDatabase();
     const server = await createApp({ db, origin, gemini: { key: process.env.GEMINI_API_KEY?.trim(), model: process.env.GEMINI_MODEL } });
-    if (process.env.RENDER_GIT_COMMIT && origin === 'https://lzon-poke-node-shop.onrender.com' && db.engine === 'postgres') {
-      const { seedDecember } = await import('./demo-orders-december.mjs');
-      await seedDecember(db);
-      const batch = await db.get(`SELECT count(*) AS n FROM shop_orders WHERE request_key LIKE 'classroom-dec26-%'
-        AND status='completed' AND payment='demo'`);
-      if (batch.n !== 27) throw new Error('Demo order count mismatch');
-    }
     server.listen(port, '0.0.0.0', () => console.log(`Lzon Poke · ${origin}`));
     process.once('SIGTERM', () => server.close(() => { void db.close(); }));
   } catch (error) {
