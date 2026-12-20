@@ -199,6 +199,8 @@ test('đặt hàng dùng giá máy chủ, giới hạn quyền sở hữu và ho
   const place = (input = body) => send('/api/shop/orders', { ...buyer, method: 'POST', body: input });
   assert.equal((await place({ ...body, items: [null] })).status, 400);
   assert.equal((await place({ ...body, items: [{ id: product.id, quantity: product.stock + 1 }] })).status, 409);
+  assert.equal((await place({ ...body, expectedTotal: 1 })).status, 409);
+  assert.equal((await send('/api/shop/orders', buyer)).data.orders.length, 0);
   const { status, data } = await place();
   assert.equal(status, 200);
   assert.equal((await place()).data.id, data.id);
@@ -208,6 +210,14 @@ test('đặt hàng dùng giá máy chủ, giới hạn quyền sở hữu và ho
   assert.equal(own.items[0].price, product.price);
   assert.equal(own.order.total, product.price - Math.min(Math.floor(product.price / 10), 500_000));
   assert.equal((await send(detail, other)).status, 404);
+  const lookup = `/api/shop/orders?id=${data.id}`;
+  assert.equal((await send(lookup)).status, 401);
+  assert.deepEqual((await send(lookup, other)).data.orders, []);
+  const summary = (await send(lookup, buyer)).data.orders[0];
+  assert.equal(summary.id, data.id);
+  assert.equal(summary.status, 'awaiting_payment');
+  assert.equal(summary.address, undefined);
+  assert.equal((await send('/api/shop/orders?id=abc', buyer)).status, 400);
   const pay = (session) => send('/api/shop/payment', { ...session, method: 'POST', body: { id: data.id } });
   assert.equal((await pay(other)).status, 404);
   assert.equal((await pay(buyer)).status, 200);
@@ -227,6 +237,60 @@ test('đặt hàng dùng giá máy chủ, giới hạn quyền sở hữu và ho
   assert.equal((await send(`/api/shop/product?id=${product.id}`)).status, 404);
   assert.equal((await send(detail, buyer)).data.items[0].name, product.name);
   assert.equal((await editProduct(admin, { ...edited, id: null })).status, 409);
+});
+
+test('trợ lý tra tồn kho hiện tại, tìm SKU, loại mẫu bị ẩn và không đoán sản phẩm', async (t) => {
+  const { db, send } = await fixture(t);
+  const ask = async (message) => (await send('/api/shop/support', { method: 'POST', body: { message } })).data;
+  assert.match((await send('/')).data, /Hỏi Lzon Poke/);
+  assert.equal((await send('/support.js')).status, 200);
+  const { products } = await ask('Pikachu còn hàng không?');
+  assert.equal(products.length, 1);
+  const { id, stock } = products[0];
+  assert.ok(stock > 0);
+  db.prepare('UPDATE products SET stock = 0, price = 987654 WHERE id = ?').run(id);
+  const current = (await ask('kiem tra ton kho PINK-007')).products[0];
+  assert.equal(current.stock, 0);
+  assert.equal(current.price, 987654);
+  assert.equal((await ask('Pikachu dưới 2 triệu')).products, undefined);
+  db.prepare('UPDATE products SET archived = 1 WHERE id = ?').run(id);
+  assert.equal((await ask('Pikachu')).products, undefined);
+  assert.equal((await ask('Mẫu không tồn tại XYZ123')).action, 'contact');
+  assert.equal((await send('/api/shop/products?q=Pikachu')).data.products.length, 0);
+});
+
+test('trợ lý hiểu khoảng giá, tìm tên và danh mục không dấu, khớp bộ lọc cửa hàng', async (t) => {
+  const { send } = await fixture(t);
+  const ask = async (message) => (await send('/api/shop/support', { method: 'POST', body: { message } })).data;
+  const result = await ask('Gợi ý mô hình dưới 2 triệu');
+  assert.equal(result.products.length, 3);
+  assert.equal(result.filters.max, 1999999);
+  const catalog = (await send('/api/shop/products?' + new URLSearchParams(result.filters))).data.products;
+  assert.deepEqual(result.products.map(p => p.id), catalog.slice(0, 3).map(p => p.id));
+  assert.ok(catalog.every(p => p.stock && p.price < 2_000_000));
+  for (const amount of ['1,5tr', '1.500.000đ', '1500k']) {
+    const { products } = await ask('mini figure tu 1 trieu den ' + amount);
+    assert.equal(products.length, 1);
+    assert.equal(products[0].name, 'Squirtle Water Squad');
+  }
+  assert.equal((await ask('Pika Studio')).products[0].name, 'Pikachu Cherry Robot');
+  assert.equal((await ask('Các mẫu mini từ 1 đến 2 triệu')).products[0].name, 'Squirtle Water Squad');
+  assert.equal((await send('/api/shop/products?q=robot%20pikachu')).data.products[0].name, 'Pikachu Cherry Robot');
+});
+
+test('hỏi đáp chính sách, giới hạn dữ liệu và tách tra cứu đơn khỏi API công khai', async (t) => {
+  const { send } = await fixture(t);
+  const ask = (message, source) => send('/api/shop/support', { method: 'POST', body: { message }, source });
+  assert.match((await ask('thanh toan')).data.text, /mô phỏng/);
+  assert.match((await ask('mã giảm giá')).data.text, /FIGURE500/);
+  assert.equal((await ask('phí ship bao nhiêu?')).data.action, 'contact');
+  assert.deepEqual((await ask('Đơn của tôi')).data, { action: 'orders', id: null });
+  assert.deepEqual((await ask('Đơn #42 đến đâu rồi?')).data, { action: 'orders', id: 42 });
+  assert.equal((await ask('Hủy đơn #42')).data.action, 'contact');
+  assert.equal((await ask('Đơn #0')).data.action, undefined);
+  for (const message of [null, 123, '  ', 'x'.repeat(241)]) assert.equal((await ask(message)).status, 400);
+  assert.equal((await ask('Pikachu', 'https://other.example')).status, 403);
+  assert.equal((await send('/api/shop/support', { method: 'POST' })).status, 415);
 });
 
 test('endpoint kiểm chứng bảo mật yêu cầu admin và không sửa dữ liệu cửa hàng', async (t) => {

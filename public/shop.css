@@ -729,6 +729,9 @@ td input[type=number] { max-width: 5.2rem; }
   border-radius: 999px;
 }
 .support-link {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
   bottom: 1.25rem;
   background: linear-gradient(135deg, #0284c7, #2563eb);
   color: #fff;
@@ -740,6 +743,105 @@ td input[type=number] { max-width: 5.2rem; }
   transition: transform 200ms var(--ease), box-shadow 200ms ease;
 }
 .support-link:hover { transform: translateY(-3px); box-shadow: 0 16px 36px rgba(56, 189, 248, 0.55); }
+#support {
+  position: fixed;
+  z-index: 45;
+  right: 1.25rem;
+  bottom: 1.25rem;
+  width: min(25rem, calc(100% - 2.5rem));
+  height: min(37rem, calc(100dvh - 2.5rem));
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  border: 1px solid var(--line-bright);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  box-shadow: 0 20px 64px #000a;
+  font-size: 0.93rem;
+  overflow: hidden;
+}
+.chat-head, #chat-form { display: flex; gap: 0.75rem; align-items: center; }
+#support:has(.chat-log > :only-child) { height: min(27rem, calc(100dvh - 2.5rem)); }
+.chat-head {
+  padding: 1rem 1.1rem;
+  background: linear-gradient(115deg, #19396d, #12203b);
+  border-bottom: 1px solid var(--line);
+}
+.chat-head h2 { font-size: 1.1rem; }
+.chat-head small, .chat-card small { color: var(--ink-soft); }
+.chat-head img { border-radius: 50%; }
+#chat-close, #chat-form button {
+  display: grid;
+  place-items: center;
+  margin-left: auto;
+  min-width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  font-size: 1.6rem;
+}
+#chat-close:hover { background: #ffffff14; }
+.chat-log {
+  position: relative;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1rem;
+  scrollbar-width: thin;
+  scrollbar-color: #345075 transparent;
+}
+.chat-reply, .chat-question {
+  width: fit-content;
+  padding: 0.75rem 0.9rem;
+  border-radius: 1rem 1rem 1rem 0.25rem;
+  background: #192640;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.chat-log > div + div { margin-top: 0.85rem; }
+.chat-question { margin-left: auto; max-width: 88%; border-radius: 1rem 1rem 0.25rem 1rem; background: #2358bc; color: white; }
+.chat-reply > a { display: block; margin-top: 0.6rem; font-size: 0.86rem; font-weight: 600; text-decoration: none; }
+.chat-reply .chat-card {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  background: var(--bg-elevated);
+  padding: 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+}
+.chat-card:hover, .chat-prompts button:hover { border-color: var(--cyan); background: var(--bg-card-hover); }
+.chat-card img { width: 3.85rem; height: 4.3rem; object-fit: cover; border-radius: 0.45rem; }
+.chat-card small { display: block; font-size: 0.76rem; font-weight: 400; }
+.chat-card b { color: var(--cyan); }
+.chat-card span { margin-left: 0.6rem; font-size: 0.75rem; }
+.chat-tools { padding: 0.8rem 1rem; border-top: 1px solid var(--line); }
+.chat-prompts { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.85rem; }
+.chat-prompts button {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #bae6fd;
+  background: #102542;
+  border: 1px solid #294367;
+  border-radius: 2rem;
+  padding: 0.38rem 0.68rem;
+}
+#chat-form { gap: 0.5rem; }
+#chat-form input { font-size: 1rem; }
+#chat-form button { background: var(--blue-dark); color: #fff; border-radius: var(--radius-sm); }
+#chat-form button:hover { background: var(--blue); }
+#chat-contact { display: block; margin-top: 0.7rem; text-align: center; font-size: 0.8rem; color: var(--ink-soft); text-decoration: none; }
+#chat-contact:hover { color: var(--cyan); }
+@media (max-width: 500px) {
+  .support-link { right: 0.8rem; bottom: 0.8rem; padding: 0.85rem; }
+  .support-link span { display: none; }
+  #support { right: 0.5rem; bottom: 0.5rem; width: calc(100% - 1rem); height: min(40rem, calc(100dvh - 1rem)); }
+}
+@media (max-height: 540px) {
+  .chat-head, .chat-tools { padding: 0.4rem 0.8rem; }
+  .chat-prompts { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; margin-bottom: 0.4rem; }
+  #chat-contact { margin-top: 0.3rem; }
+}
 .shop-toast { bottom: 4.5rem; max-width: calc(100% - 2rem); background: #0f172a; border: 1px solid rgba(56, 189, 248, 0.4); color: #fff; font-weight: 650; font-size: 0.9rem; box-shadow: var(--shadow-card); }
 .shop-toast[data-error='true'] { background: #4c0519; border-color: rgba(244, 63, 94, 0.5); color: #fecdd3; }
 

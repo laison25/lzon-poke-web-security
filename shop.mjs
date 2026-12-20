@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { writeAudit } from './db.mjs';
+import { answerQuestion } from './support.mjs';
 
 const seed = JSON.parse(readFileSync(new URL('./catalog.json', import.meta.url), 'utf8'));
 const imageFolder = new URL('./public/shop-images/', import.meta.url);
@@ -42,13 +43,24 @@ export async function initializeShop(db) {
   });
 }
 
-export function shopRoutes(db, { fail, readJson, requireSession }) {
+export function shopRoutes(db, { fail, readJson, requireSession, limit }) {
   const text = (value) => typeof value === 'string' ? value.trim() : '';
   const integer = (value, min, max) => Number.isSafeInteger(value) && value >= min && value <= max;
   const isId = (value) => integer(value, 1, Number.MAX_SAFE_INTEGER);
   const productById = (id) => db.get('SELECT * FROM products WHERE id = ?', id);
   const orderById = (id) => db.get('SELECT * FROM shop_orders WHERE id = ?', id);
   const orderItems = (id) => db.all('SELECT product_id, name, price, quantity FROM shop_order_items WHERE order_id = ? ORDER BY product_id', id);
+
+  function findProducts({ q = '', category = '', min = 0, max = 1_000_000_000, sort, available = false, preview = false }) {
+    const sorts = { featured: 'featured DESC, id DESC', newest: 'id DESC', low: 'price ASC, id DESC', high: 'price DESC, id DESC' };
+    const order = Object.hasOwn(sorts, sort) ? sorts[sort] : sorts.featured;
+    const terms = q.trim().split(/\s+/).slice(0, 12);
+    const match = "instr(fold_search(name || ' ' || studio || ' ' || sku || ' ' || category), fold_search(?)) > 0";
+    return db.all(`SELECT ${preview ? 'id, name, image, price, stock, size_label, studio' : '*'} FROM products
+      WHERE archived = 0 AND (? = '' OR category = ?) AND price BETWEEN ? AND ?
+      ${available ? 'AND stock > 0' : ''} AND ${terms.map(() => match).join(' AND ')}
+      ORDER BY ${order} ${preview ? 'LIMIT 4' : ''}`, category, category, min, max, ...terms);
+  }
 
   async function quote(items, coupon) {
     if (!Array.isArray(items) || !integer(items.length, 1, 30)) fail(400, 'Giỏ hàng cần có từ 1 đến 30 sản phẩm.');
@@ -85,18 +97,20 @@ export function shopRoutes(db, { fail, readJson, requireSession }) {
   }
 
   return new Map([
+    ['POST /api/shop/support', async ({ req }) => {
+      limit(`support:${req.socket.remoteAddress}`, 300);
+      const { message } = await readJson(req);
+      if (!text(message) || message.length > 240) fail(400, 'Nhập câu hỏi từ 1 đến 240 ký tự.');
+      return answerQuestion(message, findProducts);
+    }],
     ['GET /api/shop/products', async ({ url }) => {
       const category = text(url.searchParams.get('category')).slice(0, 100);
       const q = text(url.searchParams.get('q')).slice(0, 100);
       const min = Number(url.searchParams.get('min') || 0);
       const max = Number(url.searchParams.get('max') || 1_000_000_000);
       if (!integer(min, 0, 1_000_000_000) || !integer(max, min, 1_000_000_000)) fail(400, 'Khoảng giá không hợp lệ.');
-      const sorts = { featured: 'featured DESC, id DESC', newest: 'id DESC', low: 'price ASC, id DESC', high: 'price DESC, id DESC' };
-      const key = url.searchParams.get('sort');
-      const sort = Object.hasOwn(sorts, key) ? sorts[key] : sorts.featured;
-      const products = await db.all(`SELECT * FROM products WHERE archived = 0 AND (? = '' OR category = ?)
-        AND price BETWEEN ? AND ? AND instr(fold_search(name || ' ' || studio || ' ' || sku), fold_search(?)) > 0
-        ORDER BY ${sort}`, category, category, min, max, q);
+      const products = await findProducts({ q, category, min, max, sort: url.searchParams.get('sort'),
+        available: url.searchParams.get('available') === '1' });
       const categories = (await db.all('SELECT DISTINCT category FROM products WHERE archived = 0 ORDER BY category')).map((row) => row.category);
       return { products, categories };
     }],
@@ -124,7 +138,7 @@ export function shopRoutes(db, { fail, readJson, requireSession }) {
       return quote(items, coupon);
     }],
     ['POST /api/shop/orders', async ({ req, sessionId }) => {
-      const { name, phone, address, note, method, items, coupon, requestKey } = await readJson(req);
+      const { name, phone, address, note, method, items, coupon, requestKey, expectedTotal } = await readJson(req);
       if (text(name).length < 2 || text(name).length > 120 || !/^\+?[0-9 .()-]{8,22}$/.test(text(phone)) ||
         text(address).length < 8 || text(address).length > 500 || text(note).length > 500 ||
         !paymentMethods.includes(method) || typeof requestKey !== 'string' || !/^[0-9a-f-]{36}$/.test(requestKey)) {
@@ -134,6 +148,9 @@ export function shopRoutes(db, { fail, readJson, requireSession }) {
         const previous = await db.get('SELECT id FROM shop_orders WHERE user_id = ? AND request_key = ?', user.id, requestKey);
         if (previous) return { id: previous.id };
         const totals = await quote(items, coupon);
+        if (expectedTotal !== undefined && expectedTotal !== totals.total) {
+          fail(409, 'Tổng tiền đã thay đổi. Hãy kiểm tra lại giỏ hàng trước khi đặt.');
+        }
         const status = method === 'COD' ? 'pending' : 'awaiting_payment';
         const { id } = await db.get(`INSERT INTO shop_orders (user_id, request_key, customer_name, email,
           phone, address, note, method, status, payment, subtotal, discount, total, coupon, created_at)
@@ -148,8 +165,14 @@ export function shopRoutes(db, { fail, readJson, requireSession }) {
         return { id };
       });
     }],
-    ['GET /api/shop/orders', async ({ user }) => ({ orders: await db.all(`SELECT id, status, payment, method, total, created_at
-      FROM shop_orders WHERE user_id = ? ORDER BY id DESC LIMIT 100`, user.id) })],
+    ['GET /api/shop/orders', async ({ user, url }) => {
+      const id = url.searchParams.get('id');
+      if (id !== null && !isId(Number(id))) fail(400, 'Mã đơn hàng không hợp lệ.');
+      const orders = await db.all(`SELECT id, status, payment, method, total, created_at
+        FROM shop_orders WHERE user_id = ? ${id === null ? '' : 'AND id = ?'} ORDER BY id DESC LIMIT 100`,
+        user.id, ...(id === null ? [] : [Number(id)]));
+      return { orders };
+    }],
     ['GET /api/shop/order', async ({ user, url }) => {
       const id = Number(url.searchParams.get('id'));
       const order = isId(id) ? await db.get('SELECT * FROM shop_orders WHERE id = ? AND user_id = ?', id, user.id) : null;

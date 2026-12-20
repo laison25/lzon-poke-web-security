@@ -32,7 +32,36 @@
     </div>
     <div class="copyright">© <span id="footer-year">2026</span> Lzon Poke</div>
   </footer>
-  <a class="support-link" href="https://m.me/nguyen.vinh.562690" target="_blank" rel="noopener noreferrer">Hỏi shop qua Messenger</a>
+  <button type="button" class="support-link" aria-label="Hỏi Lzon Poke" aria-controls="support" aria-expanded="false" hidden>
+    <svg aria-hidden="true" viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M21 11.5a9 9 0 0 1-9 9c-1.5 0-2.9-.3-4.1-.9L3 21l1.4-4.9A9 9 0 1 1 21 11.5Z"/><path d="M8 10h8m-8 4h5"/>
+    </svg><span>Hỏi Lzon Poke</span>
+  </button>
+  <aside id="support" aria-label="Hỗ trợ khách hàng" hidden>
+    <header class="chat-head">
+      <img src="/shop-images/logo.webp" width="40" height="40" alt="">
+      <div><h2>Lzon Poke</h2><small>Trợ lý tự động</small></div>
+      <button type="button" aria-label="Đóng trò chuyện" id="chat-close">×</button>
+    </header>
+    <div class="chat-log" role="log" aria-label="Cuộc trò chuyện" tabindex="0">
+      <div class="chat-reply">Chào bạn! Bạn muốn tìm mô hình nào? Thử hỏi “Pikachu còn hàng không?” hoặc chọn một gợi ý bên dưới nhé.</div>
+    </div>
+    <div class="chat-tools">
+      <div class="chat-prompts" role="group" aria-label="Câu hỏi gợi ý">
+        <button type="button">Dưới 2 triệu</button><button type="button">Mã giảm giá</button>
+        <button type="button">Đơn của tôi</button><button type="button">Giao hàng</button><button type="button">Thanh toán</button>
+      </div>
+      <form id="chat-form" autocomplete="off">
+        <input aria-label="Câu hỏi cho shop" placeholder="Hỏi về mẫu, giá, mã đơn…" required maxlength="240" enterkeyhint="send">
+        <button type="submit" aria-label="Gửi câu hỏi">
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m21 3-7 18-3-8-8-3 18-7Zm0 0L11 13"/>
+          </svg>
+        </button>
+      </form>
+      <a id="chat-contact" href="https://m.me/nguyen.vinh.562690" target="_blank" rel="noopener noreferrer">Nhắn trực tiếp cho shop qua Messenger ↗</a>
+    </div>
+  </aside>
   <template id="catalog-template">
     <section class="shop-top-banner">
       <img src="/shop-images/main-banner.jpg" alt="" fetchpriority="high">
@@ -73,6 +102,7 @@
       <header class="section-title"><div><h2>Sản phẩm đang bán</h2><p>Duyệt các mẫu figure theo studio, kích thước, giá và tình trạng nổi bật.</p></div><p id="product-count" aria-live="polite"></p></header>
       <form id="catalog-filters" class="filters panel" action="/#catalog" method="get">
         <input type="hidden" name="category">
+        <input type="hidden" name="available">
         <label>Từ khóa<input type="search" name="q" maxlength="100" placeholder="Tên figure, studio hoặc SKU…"></label>
         <label>Giá từ<input name="min" type="number" min="0" max="1000000000" step="1" placeholder="0"></label>
         <label>Giá đến<input name="max" type="number" min="0" max="1000000000" step="1" placeholder="20.000.000"></label>

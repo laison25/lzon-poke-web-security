@@ -15,6 +15,7 @@ const assets = new Map([
   ...['/', '/product', '/cart', '/checkout', '/orders', '/order', '/wishlist', '/shop-admin'].map((path) => [path, ['shop.html', 'text/html']]),
   ['/shop.css', ['shop.css', 'text/css']],
   ['/shop.js', ['shop.js', 'text/javascript']],
+  ['/support.js', ['support.js', 'text/javascript']],
   ['/app.css', ['app.css', 'text/css']],
   ['/app.js', ['app.js', 'text/javascript']],
   ['/dom-text.js', ['dom-text.js', 'text/javascript']],
@@ -23,7 +24,7 @@ for (const image of [...images, 'logo.webp', 'main-banner.jpg', 'login-lzon-poke
   assets.set(`/shop-images/${image}`, [image.endsWith('.webp') ? 'image/webp' : 'image/jpeg',
     readFileSync(new URL(`./public/shop-images/${image}`, import.meta.url))]);
 }
-const publicRoutes = new Set(['/api/register', '/api/login', '/api/shop/products', '/api/shop/product', '/api/shop/quote']);
+const publicRoutes = new Set(['/api/register', '/api/login', '/api/shop/products', '/api/shop/product', '/api/shop/quote', '/api/shop/support']);
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -109,7 +110,7 @@ export async function createApp({ db, origin, diagnostics = true }) {
   }
 
   const routes = new Map([
-    ...shopRoutes(db, { fail, readJson, requireSession }),
+    ...shopRoutes(db, { fail, readJson, requireSession, limit }),
     ['POST /api/register', async ({ req }) => {
       limit(`register:${req.socket.remoteAddress}`, 24);
       const body = await readJson(req);

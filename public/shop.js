@@ -1,4 +1,5 @@
 import { setText } from './dom-text.js';
+import { setupSupport } from './support.js';
 
 const main = document.querySelector('#main');
 const params = new URLSearchParams(location.search);
@@ -13,10 +14,20 @@ let session;
 let cart = [];
 let coupon = '';
 try {
-  const saved = JSON.parse(localStorage.getItem('lzon-cart') || '{}');
-  if (Array.isArray(saved.items)) cart = saved.items.filter((item) => Number.isSafeInteger(item?.id) && Number.isSafeInteger(item?.quantity));
-  if (typeof saved.coupon === 'string') coupon = saved.coupon;
+  readCart(localStorage.getItem('lzon-cart'));
 } catch { /* A fresh cart is used if browser storage is unavailable. */ }
+
+function readCart(value) {
+  const saved = JSON.parse(value || '{}');
+  const ids = new Set();
+  cart = Array.isArray(saved?.items) ? saved.items.filter((item) => {
+    if (!Number.isSafeInteger(item?.id) || item.id < 1 || ids.has(item.id) ||
+        !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 99) return false;
+    ids.add(item.id);
+    return true;
+  }).slice(0, 30) : [];
+  coupon = cart.length && typeof saved?.coupon === 'string' ? saved.coupon : '';
+}
 
 function node(tag, content, className) {
   const element = document.createElement(tag);
@@ -111,7 +122,12 @@ function requireUser(page, title, admin = false) {
 }
 
 function saveCart() {
+  if (!cart.length) coupon = '';
   try { localStorage.setItem('lzon-cart', JSON.stringify({ items: cart, coupon })); } catch { /* Cart remains available on the current page. */ }
+  updateCount();
+}
+
+function updateCount() {
   const count = cart.reduce((sum, item) => sum + item.quantity, 0);
   const badge = document.querySelector('#cart-count');
   badge.textContent = count;
@@ -241,7 +257,7 @@ async function catalog() {
   const grid = document.querySelector('#product-grid');
   const count = document.querySelector('#product-count');
   const filters = new URLSearchParams();
-  for (const name of ['q', 'category', 'min', 'max', 'sort']) {
+  for (const name of ['q', 'category', 'min', 'max', 'sort', 'available']) {
     const value = params.get(name);
     if (value) {
       filters.set(name, value);
@@ -265,7 +281,7 @@ async function catalog() {
   document.querySelector('#flash-grid').append(...sale.map((product) => productCard(product, 'sale')));
   try {
     const result = filters.size ? await api(`/api/shop/products?${filters}`) : base;
-    count.textContent = `${result.products.length} sản phẩm`;
+    count.textContent = `${result.products.length} sản phẩm${filters.get('available') === '1' ? ' còn hàng' : ''}`;
     grid.replaceChildren(...result.products.map((product) => productCard(product)));
     if (!result.products.length) grid.append(node('p', 'Không tìm thấy sản phẩm phù hợp.', 'muted'));
   } catch (error) {
@@ -375,7 +391,15 @@ async function cartPage() {
     const currentVersion = ++version;
     checkoutLink.hidden = true;
     try {
-      const quote = await api('/api/shop/quote', 'POST', { items: cart, coupon: code });
+      let quote;
+      try {
+        quote = await api('/api/shop/quote', 'POST', { items: cart, coupon: code });
+      } catch (error) {
+        if (currentVersion !== version || !code || error.status !== 400) throw error;
+        quote = await api('/api/shop/quote', 'POST', { items: cart, coupon: '' });
+        if (currentVersion !== version) return;
+        message(notice, 'Mã không hợp lệ hoặc đơn chưa đủ điều kiện. Đã tính lại tổng tiền không dùng mã.', true);
+      }
       if (currentVersion !== version) return;
       coupon = quote.coupon;
       couponField.lastChild.value = coupon;
@@ -405,6 +429,7 @@ async function cartPage() {
       });
       const remove = button('Xóa');
       remove.addEventListener('click', () => {
+        version++;
         cart = cart.filter(({ id }) => id !== item.id);
         saveCart();
         if (!cart.length) { cartPage(); return; }
@@ -427,7 +452,8 @@ async function checkoutPage() {
   if (!requireUser('/checkout', 'Đặt hàng')) return;
   heading('Đặt hàng', 'Nhập thông tin nhận hàng và chọn phương thức thanh toán.');
   if (!cart.length) { main.append(link('Quay về giỏ hàng', '/cart')); return; }
-  const quote = await api('/api/shop/quote', 'POST', { items: cart, coupon });
+  const selected = cart;
+  const quote = await api('/api/shop/quote', 'POST', { items: selected, coupon });
   const form = node('form', undefined, 'panel form');
   const summary = node('section', undefined, 'panel stack');
   const layout = node('div', undefined, 'layout');
@@ -442,11 +468,20 @@ async function checkoutPage() {
   for (const item of quote.lines) summary.append(node('p', `${item.quantity} × ${item.name}`, 'muted'));
   layout.append(form, summary);
   main.append(layout);
+  function checkSelection() {
+    if (selected === cart || notice.querySelector('a')) return;
+    notice.replaceChildren('Giỏ hàng đã thay đổi ở tab khác. ', link('Kiểm tra lại giỏ hàng', '/cart'));
+    form.querySelector('[type=submit]').disabled = true;
+  }
+  window.addEventListener('storage', checkSelection);
+  checkSelection();
   bind(form, notice, async (details) => {
-    const { id } = await api('/api/shop/orders', 'POST', { ...details, items: cart, coupon, requestKey });
-    cart = [];
-    coupon = '';
-    saveCart();
+    if (selected !== cart) throw new Error('Giỏ hàng đã thay đổi. Hãy kiểm tra lại trước khi đặt.');
+    const { id } = await api('/api/shop/orders', 'POST', { ...details, items: selected, coupon, requestKey, expectedTotal: quote.total });
+    if (selected === cart) {
+      cart = [];
+      saveCart();
+    }
     location.assign(`/order?id=${id}`);
   });
 }
@@ -614,11 +649,20 @@ async function adminPage(active = 'products', feedback = '') {
 try {
   document.querySelector('#footer-year').textContent = new Date().getFullYear();
   if (location.pathname === '/') document.querySelector('#home-link').setAttribute('aria-current', 'page');
-  saveCart();
+  updateCount();
+  window.addEventListener('storage', (event) => {
+    if (event.key !== 'lzon-cart' && event.key !== null) return;
+    try { readCart(localStorage.getItem('lzon-cart')); } catch { return; }
+    updateCount();
+    if (location.pathname === '/cart') location.reload();
+  });
   try { session = await api('/api/me'); } catch (error) { if (error.status !== 401) throw error; }
   if (session) {
     document.querySelector('#account-link').textContent = 'Tài khoản';
     document.querySelector('#register-link').hidden = true;
+  }
+  if (location.pathname !== '/shop-admin') {
+    setupSupport({ api, link, node, photo, formatMoney, statusLabels, loginUrl });
   }
   const pages = { '/': catalog, '/product': productPage, '/cart': cartPage, '/checkout': checkoutPage,
     '/orders': ordersPage, '/order': orderPage, '/wishlist': wishlistPage, '/shop-admin': adminPage };

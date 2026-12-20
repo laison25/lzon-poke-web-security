@@ -5,6 +5,7 @@
 - **Website triển khai công khai (HTTPS):** [https://lzon-poke-node-shop.onrender.com](https://lzon-poke-node-shop.onrender.com)
 - **Tài liệu cơ sở dữ liệu & Sơ đồ ERD:** [docs/database.md](docs/database.md)
 - **Hướng dẫn trình diễn 10 cơ chế bảo mật cho giảng viên:** [docs/security-demo.md](docs/security-demo.md)
+- **Môn Ngôn ngữ kịch bản** · [Trình diễn trợ lý Lzon Poke, tìm kiếm và đồng bộ giỏ hàng](docs/scripting-demo.md)
 
 ---
 
