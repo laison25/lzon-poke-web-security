@@ -1,6 +1,14 @@
 # Phát triển kịch bản mở rộng chức năng và hỗ trợ khách hàng cho website bán mô hình Lzon Poke
 
-**Môn Ngôn ngữ kịch bản** dùng JavaScript ở cả trình duyệt và Node.js. Trợ lý hoạt động theo quy tắc, không cần API key. Website dùng lại dữ liệu và phiên đăng nhập của shop. Không có bảng lưu nội dung chat.
+**Môn Ngôn ngữ kịch bản** dùng JavaScript ở cả trình duyệt và Node.js. Trợ lý mặc định hoạt động theo quy tắc. Thành viên có lịch sử riêng và có thể bật Gemini khi máy chủ đã cấu hình khóa API.
+
+## Trình diễn các chức năng mở rộng
+
+1. Xem một mô hình rồi mở **Gợi ý cho bạn** bên dưới hoặc về trang chủ. Giải thích trọng số cho danh mục, studio, khoảng giá và hành vi trong [insights.js](../public/insights.js).
+2. Đăng nhập, hỏi giá, tải lại trang rồi mở chat. Thẻ sản phẩm truy vấn lại giá và kho. Dùng tài khoản thử để trình diễn xóa lịch sử. Xem [customer.mjs](../customer.mjs).
+3. Khi máy chủ có khóa, bật **Tư vấn Gemini** và hỏi “Mình cần quà màu hồng để bàn, mẫu nào hợp?”. Phân biệt nhãn Gemini với lời đáp dự phòng. Khi chưa cấu hình, dùng kịch bản nội bộ. Xem [gemini.mjs](../gemini.mjs).
+4. Dùng tài khoản quản trị vào **/shop-admin → Sắp hết hàng**. Trên bản cục bộ, thử chỉnh tồn kho từ 4 lên 5 để thấy mẫu biến mất khỏi cảnh báo.
+5. Chuyển một đơn COD thử trên máy qua xác nhận, đang giao, hoàn tất. Vào **Doanh thu**, chọn tháng đặt đơn, đối chiếu biểu đồ và tổng trong tệp Excel, PDF. Chuyển sang **Theo tháng** để đối chiếu cả năm. Xem [reports.mjs](../reports.mjs).
 
 ## Kịch bản trình diễn trong 3 phút
 
@@ -24,7 +32,7 @@ Chạy `node server.mjs` bằng Node.js 24.15+ trong môi trường phát triể
 | --- | --- |
 | [public/support.js](../public/support.js) | Xử lý sự kiện, chặn gửi trùng trong lúc chờ, hiển thị văn bản và thẻ sản phẩm bằng DOM. |
 | [support.mjs](../support.mjs) | Chuẩn hóa tiếng Việt, nhận dạng chủ đề, tách tên và mức giá, trả lời theo quy tắc. Mỗi câu được xử lý độc lập. |
-| [shop.mjs](../shop.mjs) | `POST /api/shop/support` nhận JSON `{"message":"Pikachu còn hàng không?"}` tối đa 240 ký tự. Tìm trong các sản phẩm đang hiển thị bằng cùng hàm với danh mục. |
+| [shop.mjs](../shop.mjs) | `POST /api/shop/support` cho khách và `POST /api/me/support` cho thành viên nhận JSON `{"message":"Pikachu còn hàng không?"}` tối đa 240 ký tự. Tìm trong các sản phẩm đang hiển thị bằng cùng hàm với danh mục. |
 | [server.mjs](../server.mjs) | Kiểm tra Origin và phiên. Khi hỏi về đơn, API chat công khai chỉ trả hành động và mã được nhập. Giao diện gọi riêng `GET /api/shop/orders?id=12` có xác thực và lọc theo chủ đơn. |
 | [public/shop.js](../public/shop.js) | Gọi API bằng Fetch, cập nhật giỏ qua sự kiện storage, gửi tổng dự kiến và mã yêu cầu khi đặt hàng. Máy chủ tự tính lại giá. |
 

@@ -29,7 +29,15 @@
 - `security-suite.mjs` & `check-security.mjs`: Bộ **10 bài kiểm thử bảo mật thực tế** chạy trong môi trường cô lập (`SQLite :memory:` + HTTP loopback nội bộ), không ảnh hưởng dữ liệu thật và không hardcode kết quả PASS.
 - `create-admin.mjs`, `migrate-sqlite.mjs`, `seed-demo.mjs`: Công cụ tạo quản trị viên qua stdin, chuyển dữ liệu SQLite → PostgreSQL và tạo dữ liệu demo cục bộ.
 
-Chi tiết 7 bảng (`users`, `sessions`, `audit`, `products`, `shop_orders`, `shop_order_items`, `wishlist`) cùng sơ đồ ERD xem tại [docs/database.md](docs/database.md).
+Chi tiết 9 bảng, bao gồm `chat_turns`, `product_views` và sơ đồ ERD có tại [docs/database.md](docs/database.md).
+
+## Hỗ trợ khách hàng và quản lý bán hàng
+
+- Website gợi ý mô hình ở trang chi tiết và trang chủ theo lịch sử xem, đơn đã hoàn tất, danh mục, studio và giá. Khách vãng lai dùng bộ nhớ của tab. Thành viên dùng dữ liệu theo tài khoản.
+- Trong **Hỏi Lzon Poke**, thành viên có thể xem lại 20 lượt gần nhất và chọn **Xóa lịch sử**. Các thẻ được cập nhật giá và tồn kho khi tải lại.
+- Mở **/shop-admin → Sắp hết hàng** để lọc mẫu còn dưới 5 sản phẩm. Mở **Doanh thu** để chọn ngày trong tháng hoặc tháng trong năm, tải Excel và PDF. Báo cáo tính tổng sau giảm giá của đơn hoàn tất theo ngày đặt (UTC+7), ghi rõ phần mô phỏng.
+- Để bật AI, đặt `GEMINI_API_KEY` trong Environment của Render, lưu và triển khai lại. Có thể đổi `GEMINI_MODEL` (mặc định `gemini-3.1-flash-lite`). Không lưu khóa trong Git. Trên máy có thể dùng `node --env-file=.env server.mjs` với APP_ORIGIN cục bộ. Xem [Google AI Studio](https://aistudio.google.com/apikey) và [API generateContent](https://ai.google.dev/api/generate-content).
+- Sau khi đăng nhập, chọn **Tư vấn Gemini** để gửi câu hỏi tư vấn cùng thông tin công khai của tối đa 60 mẫu còn hàng tới Google. Không nhập thông tin riêng tư. Kịch bản nội bộ xử lý tra cứu đơn và chính sách. Giới hạn 12 yêu cầu AI mỗi tài khoản và 100 yêu cầu toàn máy chủ trong 15 phút. Khi quá giới hạn, lỗi hoặc quá 10 giây, dùng lại kịch bản.
 
 ---
 
@@ -113,7 +121,7 @@ Mở Web Service `lzon-poke-node-shop` trên Render Dashboard → **Settings** v
 
 1. Đảm bảo `git status` không chứa file bí mật (`.env`, `data/`, `demo/tai-khoan-thanh-vien.txt`).
 2. Push bản cập nhật lên nhánh `main` của repository `https://github.com/laison25/lzon-poke-web-security`.
-3. Trên Render Dashboard, vào **Manual Deploy → Deploy latest commit** (hoặc chờ Auto-Deploy chạy xong). Khi khởi động lần đầu trên PostgreSQL trống, `schema-postgres.sql` tự tạo đầy đủ 7 bảng và tự nạp 18 sản phẩm mô hình.
+3. Trên Render Dashboard, vào **Manual Deploy → Deploy latest commit** (hoặc chờ Auto-Deploy chạy xong). Khi khởi động lần đầu trên PostgreSQL trống, `schema-postgres.sql` tự tạo đầy đủ 9 bảng và ứng dụng tự nạp 18 sản phẩm mô hình.
 
 ### Bước 4: Tạo tài khoản quản trị viên trên PostgreSQL triển khai
 

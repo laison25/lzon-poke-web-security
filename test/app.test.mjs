@@ -10,10 +10,10 @@ import { hashPassword, openStore } from '../store.mjs';
 const origin = 'http://127.0.0.1:3000';
 const password = 'Mật khẩu dùng riêng cho kiểm thử';
 
-async function fixture(t, appOrigin = origin) {
+async function fixture(t, appOrigin = origin, gemini) {
   appOrigin = new URL(appOrigin).origin;
   const db = openStore(':memory:');
-  const server = await createApp({ db: sqliteDatabase(db), origin: appOrigin });
+  const server = await createApp({ db: sqliteDatabase(db), origin: appOrigin, gemini });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(async () => {
@@ -326,4 +326,118 @@ test('endpoint kiểm chứng bảo mật yêu cầu admin và không sửa dữ
   assert.equal(db.prepare('SELECT count(*) AS total FROM shop_orders').get().total, 0);
   assert.equal(db.prepare("SELECT count(*) AS total FROM audit WHERE event = 'security_checks'").get().total, 1);
   assert.equal((await run(admin)).status, 429);
+});
+
+async function accounts(t, gemini) {
+  const { db, send, login } = await fixture(t, origin, gemini);
+  const hash = await hashPassword(password);
+  const add = db.prepare('INSERT INTO users (email, name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)');
+  add.run('shop@example.test', 'Chủ shop', hash, 'admin', 1);
+  add.run('member@example.test', 'Thành viên', hash, 'member', 2);
+  return { db, send, admin: await login('shop@example.test'), member: await login('member@example.test') };
+}
+
+test('lịch sử cá nhân giữ 20 lượt, làm mới giá, cho phép xóa và không ghi câu nhạy cảm', async t => {
+  const { db, send, member, admin } = await accounts(t);
+  const path = '/api/me/support';
+  const ask = (message, auth = member) => send(path, { ...auth, method: 'POST', body: { message } });
+  assert.equal((await send(path)).status, 401);
+  assert.equal((await ask('hello', { cookie: member.cookie })).status, 403);
+  for (let i = 0; i < 21; i++) await ask('Đơn #' + (i + 1));
+  await ask('Pikachu');
+  assert.equal((await ask('test@example.test')).data.unsaved, true);
+  db.prepare('UPDATE products SET price=123456 WHERE id=7').run();
+  const history = (await send(path, member)).data;
+  assert.equal(history.aiAvailable, false);
+  assert.equal(history.turns.length, 20);
+  assert.equal(history.turns[0].question, 'Đơn #3');
+  assert.equal(history.turns.at(-1).reply.products[0].price, 123456);
+  assert.equal((await send(path, admin)).data.turns.length, 0);
+  assert.equal((await send(path, { cookie: member.cookie, method: 'DELETE' })).status, 403);
+  await ask('Pikachu', admin);
+  await send(path, { ...member, method: 'DELETE' });
+  assert.equal((await send(path, member)).data.turns.length, 0);
+  assert.equal((await send(path, admin)).data.turns.length, 1);
+});
+
+test('Gemini dùng bộ giả lập HTTP cô lập, cần bật rõ ràng, lọc ID và dự phòng khi lỗi', async t => {
+  const calls = [];
+  const gemini = { key: randomUUID(), request: async (url, options) => {
+    calls.push({ url, options });
+    if (calls.length === 3) throw new Error('offline');
+    const text = JSON.stringify({ text: 'Gợi ý có kích thước gọn.', ids: [calls.length === 1 ? 7 : 99999] });
+    return Response.json({ candidates: [{ content: { parts: [{ text }] } }] });
+  } };
+  const { send, member } = await accounts(t, gemini);
+  const ask = async (message, ai = true) => (await send('/api/me/support', { ...member, method: 'POST', body: { message, ai } })).data;
+  await ask('Đơn #1');
+  await ask('Pikachu', false);
+  await ask('thanh toán');
+  await ask('email tôi là member@example.test');
+  assert.equal(calls.length, 0);
+  const result = await ask('Tặng bạn thích màu hồng');
+  assert.equal(result.ai, true);
+  assert.equal(result.products[0].id, 7);
+  assert.equal(calls[0].options.headers['x-goog-api-key'], gemini.key);
+  assert.ok(!calls[0].options.body.includes(member.user.email));
+  assert.ok(!JSON.stringify(result).includes(gemini.key));
+  for (let n = 0; n < 2; n++) {
+    const reply = await ask('Pikachu');
+    assert.equal(reply.fallback, true);
+    assert.equal(reply.products[0].id, 7);
+    assert.equal(reply.ai, undefined);
+  }
+});
+
+test('báo cáo đúng ngày Việt Nam, loại đơn hủy, tách thanh toán mô phỏng và bảo vệ tệp tải', async t => {
+  const { db, send, member, admin } = await accounts(t);
+  const path = '/api/admin/revenue?period=2024-02';
+  const sale = db.prepare(`INSERT INTO shop_orders
+    (user_id, request_key, customer_name, email, phone, address, note, method, status, payment, subtotal, discount, total, coupon, created_at)
+    VALUES (?, ?, 'Tên', 'local@example.test', '', '', '', 'COD', ?, ?, 120000, 20000, 100000, '', ?)`);
+  const insert = (date, status = 'completed', payment = 'unpaid') =>
+    sale.run(member.user.id, randomUUID(), status, payment, Date.parse(date));
+  insert('2024-01-31T16:59:59Z');
+  insert('2024-01-31T17:00:00Z');
+  insert('2024-02-29T16:59:59Z', 'completed', 'demo');
+  insert('2024-02-29T17:00:00Z');
+  insert('2024-02-12T01:00:00Z', 'cancelled');
+  insert('2024-02-15T01:00:00Z', 'pending');
+  const report = (await send(path, admin)).data;
+  assert.equal(report.rows.length, 29);
+  assert.equal(report.rows[0].revenue, 100000);
+  assert.equal(report.rows[28].demo, 100000);
+  assert.equal(report.totals.revenue, 200000);
+  assert.equal(report.totals.discount, 40000);
+  assert.equal((await send('/api/admin/revenue?period=2024', admin)).data.totals.orders, 4);
+  assert.equal((await send('/api/admin/revenue?period=2024-13', admin)).status, 400);
+  for (const format of ['pdf', 'xlsx']) {
+    const file = path + '&format=' + format;
+    assert.equal((await send(file)).status, 401);
+    assert.equal((await send(file, member)).status, 403);
+    const response = await send(file, admin);
+    assert.equal(response.status, 200);
+    assert.ok(response.headers['content-disposition'].includes('2024-02.' + format));
+    assert.ok(response.data.startsWith(format === 'pdf' ? '%PDF' : 'PK'));
+  }
+  const preferences = (await send('/api/me/preferences', member)).data;
+  assert.equal(preferences.bought.length, 0);
+  db.prepare("INSERT INTO shop_order_items SELECT id, 7, 'Mẫu', 120000, 1 FROM shop_orders WHERE status='completed'").run();
+  assert.deepEqual((await send('/api/me/preferences', member)).data.bought, [7]);
+  assert.deepEqual((await send('/api/me/preferences', admin)).data.bought, []);
+});
+
+test('gợi ý dựa trên lượt xem từng thành viên, ưu tiên mẫu cùng dòng, bỏ mẫu đã mua, hết hàng và bị ẩn', async t => {
+  const { recommend } = await import('../public/insights.js');
+  const { db, send, member, admin } = await accounts(t);
+  const view = (id, auth = member) => send('/api/me/views', { ...auth, method: 'POST', body: { id } });
+  assert.equal((await view(1, { cookie: member.cookie })).status, 403);
+  for (let i = 1; i < 15; i++) await view(i);
+  const preferences = (await send('/api/me/preferences', member)).data;
+  assert.equal(preferences.viewed.length, 12);
+  assert.deepEqual((await send('/api/me/preferences', admin)).data.viewed, []);
+  db.prepare('UPDATE products SET archived=1 WHERE id=1').run();
+  assert.equal((await view(1)).status, 404);
+  const products = [1, 2, 3, 4, 5, 6].map(id => ({ id, stock: id === 4 ? 0 : 1, price: 100, category: id === 2 ? 'A' : 'B', archived: id === 5 }));
+  assert.deepEqual(recommend(products, { viewed: [1], bought: [3] }, 1).map(p => p.id), [6, 2]);
 });

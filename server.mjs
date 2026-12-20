@@ -16,6 +16,7 @@ const assets = new Map([
   ['/shop.css', ['shop.css', 'text/css']],
   ['/shop.js', ['shop.js', 'text/javascript']],
   ['/support.js', ['support.js', 'text/javascript']],
+  ['/insights.js', ['insights.js', 'text/javascript']],
   ['/app.css', ['app.css', 'text/css']],
   ['/app.js', ['app.js', 'text/javascript']],
   ['/dom-text.js', ['dom-text.js', 'text/javascript']],
@@ -75,7 +76,7 @@ function browserName(agent = '') {
 
 const sessionReference = (storedId) => digest(`session-reference:${storedId}`);
 
-export async function createApp({ db, origin, diagnostics = true }) {
+export async function createApp({ db, origin, diagnostics = true, gemini = {} }) {
   await initializeShop(db);
   const expectedUrl = new URL(origin);
   const secureCookie = expectedUrl.protocol === 'https:';
@@ -110,7 +111,7 @@ export async function createApp({ db, origin, diagnostics = true }) {
   }
 
   const routes = new Map([
-    ...shopRoutes(db, { fail, readJson, requireSession, limit }),
+    ...shopRoutes(db, { fail, readJson, requireSession, limit, gemini }),
     ['POST /api/register', async ({ req }) => {
       limit(`register:${req.socket.remoteAddress}`, 24);
       const body = await readJson(req);
@@ -371,6 +372,7 @@ export async function createApp({ db, origin, diagnostics = true }) {
         fail(403, 'Khu vực này dành cho quản trị viên.');
       }
       const result = await route({ req, res, url, sessionId, ...session });
+      if (res.writableEnded) return;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.end(JSON.stringify(result));
     } catch (error) {
@@ -404,7 +406,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const { port, origin } = runtimeConfig(process.env);
     const db = await openDatabase();
-    const server = await createApp({ db, origin });
+    const server = await createApp({ db, origin, gemini: { key: process.env.GEMINI_API_KEY?.trim(), model: process.env.GEMINI_MODEL } });
     server.listen(port, '0.0.0.0', () => console.log(`Lzon Poke · ${origin}`));
     process.once('SIGTERM', () => server.close(() => { void db.close(); }));
   } catch (error) {

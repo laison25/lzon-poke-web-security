@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { writeAudit } from './db.mjs';
-import { answerQuestion } from './support.mjs';
+import { customerRoutes } from './customer.mjs';
+import { reportRoute } from './reports.mjs';
 
 const seed = JSON.parse(readFileSync(new URL('./catalog.json', import.meta.url), 'utf8'));
 const imageFolder = new URL('./public/shop-images/', import.meta.url);
@@ -35,6 +36,17 @@ export async function initializeShop(db) {
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       product_id INTEGER NOT NULL REFERENCES products(id), PRIMARY KEY(user_id, product_id)
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS chat_turns (
+      id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      question TEXT NOT NULL, reply TEXT NOT NULL, created_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS chat_user ON chat_turns(user_id, id);
+    CREATE TABLE IF NOT EXISTS product_views (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+      viewed_at INTEGER NOT NULL, PRIMARY KEY(user_id, product_id)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS order_reporting ON shop_orders(status, created_at);
   `);
   await db.transaction(async () => {
     if (await db.get('SELECT 1 FROM products LIMIT 1')) return;
@@ -43,7 +55,7 @@ export async function initializeShop(db) {
   });
 }
 
-export function shopRoutes(db, { fail, readJson, requireSession, limit }) {
+export function shopRoutes(db, { fail, readJson, requireSession, limit, gemini }) {
   const text = (value) => typeof value === 'string' ? value.trim() : '';
   const integer = (value, min, max) => Number.isSafeInteger(value) && value >= min && value <= max;
   const isId = (value) => integer(value, 1, Number.MAX_SAFE_INTEGER);
@@ -97,12 +109,8 @@ export function shopRoutes(db, { fail, readJson, requireSession, limit }) {
   }
 
   return new Map([
-    ['POST /api/shop/support', async ({ req }) => {
-      limit(`support:${req.socket.remoteAddress}`, 300);
-      const { message } = await readJson(req);
-      if (!text(message) || message.length > 240) fail(400, 'Nhập câu hỏi từ 1 đến 240 ký tự.');
-      return answerQuestion(message, findProducts);
-    }],
+    ...customerRoutes(db, { readJson, fail, limit, gemini, findProducts, authenticatedWrite }),
+    ['GET /api/admin/revenue', reportRoute(db, { fail, limit })],
     ['GET /api/shop/products', async ({ url }) => {
       const category = text(url.searchParams.get('category')).slice(0, 100);
       const q = text(url.searchParams.get('q')).slice(0, 100);
@@ -192,9 +200,9 @@ export function shopRoutes(db, { fail, readJson, requireSession, limit }) {
         return { ok: true };
       });
     }],
-    ['GET /api/admin/shop', async () => ({
+    ['GET /api/admin/shop', async ({ url }) => ({
       products: await db.all('SELECT * FROM products ORDER BY archived, id DESC'), images,
-      orders: await Promise.all((await db.all(`SELECT id, customer_name, email, phone, address, note, method, status, payment, total,
+      orders: url.searchParams.get('orders') === '0' ? [] : await Promise.all((await db.all(`SELECT id, customer_name, email, phone, address, note, method, status, payment, total,
         created_at FROM shop_orders ORDER BY id DESC LIMIT 100`))
         .map(async (order) => ({ ...order, items: await orderItems(order.id), transitions: orderStates[order.status] }))),
       stats: {

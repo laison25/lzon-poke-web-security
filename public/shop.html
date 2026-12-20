@@ -43,6 +43,14 @@
       <div><h2>Lzon Poke</h2><small>Trợ lý tự động</small></div>
       <button type="button" aria-label="Đóng trò chuyện" id="chat-close">×</button>
     </header>
+    <div class="chat-account" hidden>
+      <div class="chat-settings">
+        <label class="check" hidden><input type="checkbox" id="use-gemini"> Tư vấn Gemini</label>
+        <span id="chat-mode">Lịch sử của bạn</span>
+        <button type="button" id="chat-clear">Xóa lịch sử</button>
+      </div>
+      <small id="chat-info">Lưu 20 lượt gần nhất. Đừng nhập thông tin riêng tư.</small>
+    </div>
     <div class="chat-log" role="log" aria-label="Cuộc trò chuyện" tabindex="0">
       <div class="chat-reply">Chào bạn! Bạn muốn tìm mô hình nào? Thử hỏi “Pikachu còn hàng không?” hoặc chọn một gợi ý bên dưới nhé.</div>
     </div>

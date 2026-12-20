@@ -1,5 +1,6 @@
 import { setText } from './dom-text.js';
 import { setupSupport } from './support.js';
+import { recommend, revenuePanel } from './insights.js';
 
 const main = document.querySelector('#main');
 const params = new URLSearchParams(location.search);
@@ -251,6 +252,35 @@ function renderShowcase(products) {
   slider.hidden = false;
 }
 
+async function showRecommendations(products, current) {
+  let preferences;
+  if (session) {
+    if (current) await api('/api/me/views', 'POST', { id: current });
+    preferences = await api('/api/me/preferences');
+  } else {
+    let viewed = [];
+    try {
+      const saved = JSON.parse(sessionStorage.getItem('lzon-viewed') || '[]');
+      if (Array.isArray(saved)) viewed = saved.filter(Number.isSafeInteger).slice(0, 12);
+      if (current) {
+        viewed = [current, ...viewed.filter(id => id !== current)].slice(0, 12);
+        sessionStorage.setItem('lzon-viewed', JSON.stringify(viewed));
+      }
+    } catch { if (current) viewed = [current]; }
+    preferences = { viewed, bought: [] };
+  }
+  if (!preferences.viewed.length && !preferences.bought.length) return;
+  const list = recommend(products || (await api('/api/shop/products')).products, preferences, current);
+  if (!list.length) return;
+  const section = node('section', undefined, 'home-section suggestions');
+  const grid = node('div', undefined, 'grid');
+  grid.append(...list.map(product => productCard(product)));
+  section.append(node('p', preferences.bought.length ? 'Từ các mẫu đã xem và mua' : 'Từ các mẫu bạn đã xem', 'section-label'),
+    node('h2', 'Gợi ý cho bạn'), grid);
+  if (current) main.append(section);
+  else document.querySelector('#flash-section').before(section);
+}
+
 async function catalog() {
   main.replaceChildren(document.querySelector('#catalog-template').content.cloneNode(true));
   const form = document.querySelector('#catalog-filters');
@@ -276,6 +306,7 @@ async function catalog() {
     document.querySelector('#category-links').append(categoryLink);
   }
   renderShowcase(base.products.slice(0, 4));
+  if (!filters.size && !location.hash) showRecommendations(base.products).catch(() => {});
   const sale = base.products.filter((product) => product.old_price > product.price && product.stock > 0).slice(0, 4);
   document.querySelector('#flash-section').hidden = !sale.length;
   document.querySelector('#flash-grid').append(...sale.map((product) => productCard(product, 'sale')));
@@ -305,7 +336,9 @@ async function productPage() {
   });
   actions.append(add, link('Xem giỏ hàng', '/cart', 'button secondary'));
   if (session) {
-    const saved = (await api('/api/shop/wishlist')).products.some(({ id }) => id === product.id);
+    const favorites = (await api('/api/shop/wishlist')).products;
+    for (const item of favorites) favoriteIds.add(item.id);
+    const saved = favoriteIds.has(product.id);
     const toggle = button(saved ? 'Bỏ yêu thích' : 'Lưu yêu thích');
     toggle.setAttribute('aria-pressed', String(saved));
     toggle.addEventListener('click', async () => {
@@ -313,6 +346,8 @@ async function productPage() {
       try {
         const result = await api('/api/shop/wishlist', 'PUT', { id: product.id, saved: toggle.getAttribute('aria-pressed') !== 'true' });
         toggle.setAttribute('aria-pressed', String(result.saved));
+        if (result.saved) favoriteIds.add(product.id);
+        else favoriteIds.delete(product.id);
         toggle.textContent = result.saved ? 'Bỏ yêu thích' : 'Lưu yêu thích';
       } catch (error) { message(notice, error.message, true); }
       finally { toggle.disabled = false; }
@@ -324,6 +359,7 @@ async function productPage() {
     node('small', `SKU ${product.sku} · ${product.size_label}`), actions, notice);
   detail.append(photo(product.image, product.name), content);
   main.replaceChildren(detail);
+  showRecommendations(null, product.id).catch(() => {});
 }
 
 function table(labels) {
@@ -579,18 +615,28 @@ function productEditor(images, onSave) {
 
 async function adminPage(active = 'products', feedback = '') {
   if (!requireUser('/shop-admin', 'Quản lý cửa hàng', true)) return;
-  const data = await api('/api/admin/shop');
+  const data = await api('/api/admin/shop' + (active === 'orders' ? '' : '?orders=0'));
   heading('Quản lý cửa hàng');
   const metrics = node('div', undefined, 'metrics');
+  const low = data.products.filter(p => !p.archived && p.stock < 5).sort((a, b) => a.stock - b.stock);
   for (const [label, value] of [['Sản phẩm đang bán', data.stats.products], ['Tổng đơn hàng', data.stats.orders], ['Đơn chờ xác nhận', data.stats.pending]]) {
     const metric = node('div', undefined, 'panel');
     metric.append(node('span', label, 'muted'), node('strong', value));
     metrics.append(metric);
   }
   main.append(metrics);
+  if (low.length) {
+    const banner = node('div', undefined, 'stock-alert');
+    const out = low.filter(p => p.stock === 0).length;
+    banner.append(node('strong', `${low.length} mẫu còn dưới 5 sản phẩm · ${out} mẫu hết hàng`));
+    const view = button('Kiểm tra kho');
+    view.addEventListener('click', () => adminPage('stock').catch(error => showToast(error.message, true)));
+    banner.append(view);
+    main.append(banner);
+  }
   const tabs = node('div', undefined, 'actions');
   const notice = messageBox();
-  for (const [tab, label] of [['products', 'Sản phẩm'], ['orders', 'Đơn hàng']]) {
+  for (const [tab, label] of [['products', 'Sản phẩm'], ['stock', 'Sắp hết hàng (' + low.length + ')'], ['orders', 'Đơn hàng'], ['sales', 'Doanh thu']]) {
     const control = button(label, `button ${active === tab ? 'primary' : 'secondary'}`);
     control.disabled = active === tab;
     control.addEventListener('click', () => adminPage(tab).catch((error) => message(notice, error.message, true)));
@@ -599,21 +645,27 @@ async function adminPage(active = 'products', feedback = '') {
   tabs.append(link('Người dùng và nhật ký', '/account', 'button secondary'), link('Kiểm thử bảo mật', '/account?view=checks', 'button secondary'));
   main.append(tabs, notice);
   message(notice, feedback);
-  if (active === 'products') {
-    const editor = productEditor(data.images, () => adminPage('products', 'Đã lưu sản phẩm.'));
+  if (active === 'sales') {
+    main.append(revenuePanel({ api, node, link, table, addRow, formatMoney }));
+  } else if (active === 'products' || active === 'stock') {
+    const editor = productEditor(data.images, () => adminPage(active, 'Đã lưu sản phẩm.'));
+    const products = active === 'stock' ? low : data.products;
     const add = button('Thêm sản phẩm', 'button primary');
     add.addEventListener('click', () => editor.open());
     const exportProducts = button('Xuất CSV sản phẩm');
     exportProducts.addEventListener('click', () => downloadCsv('lz-on-san-pham.csv', [
       ['SKU', 'Tên sản phẩm', 'Danh mục', 'Giá', 'Tồn kho', 'Hiển thị'],
-      ...data.products.map((product) => [product.sku, product.name, product.category, product.price, product.stock, product.archived ? 'Đã ẩn' : 'Đang bán']),
+      ...products.map((product) => [product.sku, product.name, product.category, product.price, product.stock, product.archived ? 'Đã ẩn' : 'Đang bán']),
     ]));
     tabs.append(add, exportProducts);
     const { frame, rows } = table(['Sản phẩm', 'SKU', 'Tồn kho', 'Giá', 'Hiển thị', 'Thao tác']);
-    for (const product of data.products) {
+    if (!products.length) main.append(node('p', 'Không có sản phẩm sắp hết hàng.', 'muted'));
+    for (const product of products) {
       const edit = button('Sửa');
       edit.addEventListener('click', () => editor.open(product));
-      addRow(rows, [product.name, product.sku, product.stock, formatMoney(product.price), product.archived ? 'Đã ẩn' : 'Đang bán', edit]);
+      const stock = !product.archived && product.stock < 5 ?
+        node('strong', product.stock ? 'Còn ' + product.stock : 'Hết hàng', product.stock ? 'stock-low' : 'stock-out') : product.stock;
+      addRow(rows, [product.name, product.sku, stock, formatMoney(product.price), product.archived ? 'Đã ẩn' : 'Đang bán', edit]);
     }
     main.append(frame, editor.dialog);
   } else {
@@ -662,7 +714,7 @@ try {
     document.querySelector('#register-link').hidden = true;
   }
   if (location.pathname !== '/shop-admin') {
-    setupSupport({ api, link, node, photo, formatMoney, statusLabels, loginUrl });
+    setupSupport({ api, link, node, photo, formatMoney, statusLabels, loginUrl, signedIn: Boolean(session) });
   }
   const pages = { '/': catalog, '/product': productPage, '/cart': cartPage, '/checkout': checkoutPage,
     '/orders': ordersPage, '/order': orderPage, '/wishlist': wishlistPage, '/shop-admin': adminPage };

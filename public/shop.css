@@ -760,7 +760,40 @@ td input[type=number] { max-width: 5.2rem; }
   overflow: hidden;
 }
 .chat-head, #chat-form { display: flex; gap: 0.75rem; align-items: center; }
-#support:has(.chat-log > :only-child) { height: min(27rem, calc(100dvh - 2.5rem)); }
+#support:has(.chat-log > :only-child):has(.chat-account[hidden]) { height: min(27rem, calc(100dvh - 2.5rem)); }
+#support:has(.chat-account:not([hidden])) { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+.chat-account { padding: 0.55rem 1rem; border-bottom: 1px solid var(--line); }
+.chat-settings { display: flex; align-items: center; justify-content: space-between; font-size: 0.82rem; color: var(--ink-soft); }
+#chat-clear { background: transparent; border: none; color: #fda4af; padding: 0.25rem; }
+#chat-info, .chat-stamp { display: block; font-size: 0.75rem; margin-top: 0.25rem; color: #a9c4e3; }
+.suggestions h2 { margin-bottom: 1.4rem; }
+.stock-alert {
+  display: flex; gap: 0.75rem; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  padding: 0.75rem 1.1rem; border-radius: 1rem; border: 1px solid #765421;
+  color: #fde68a; background: #2a2118; margin-bottom: 1.35rem;
+}
+.stock-low { color: var(--gold); }
+.stock-out { color: #fda4af; }
+.sales-tools { margin: 1.25rem 0; }
+.sales-tools select, .sales-tools input { width: auto; }
+.sales-tools .actions { margin-left: auto; }
+.sales details { margin-top: 1.25rem; }
+.sales summary { cursor: pointer; color: var(--cyan); margin-bottom: 1rem; }
+.metrics + .actions .primary:disabled, .stock-alert + .actions .primary:disabled { opacity: 1; cursor: default; }
+.sales-chart { overflow-x: auto; margin: 1rem 0; }
+.sales-chart svg { display: block; width: 100%; min-width: 48rem; }
+.sales-chart text { fill: var(--ink-soft); font-size: 13px; }
+.sales-chart rect:hover { fill: #bae6fd; }
+.empty-sales { padding: 3rem 1rem; text-align: center; border: 1px dashed var(--line-bright); border-radius: 1rem; margin: 1rem 0; }
+@media (max-width: 680px) {
+  .sales-tools .actions { margin-left: 0; }
+  .sales-chart svg { min-width: 0; }
+  .sales-chart text { font-size: 16px; }
+  .sales-tools input { flex: 1; }
+}
+@media (max-height: 440px) {
+  #support .chat-prompts, #support #chat-contact { display: none; }
+}
 .chat-head {
   padding: 1rem 1.1rem;
   background: linear-gradient(115deg, #19396d, #12203b);
@@ -880,7 +913,7 @@ dialog::backdrop { background: rgba(4, 7, 14, 0.78); backdrop-filter: blur(6px);
 @media (max-width: 680px) {
   .top { position: static; }
   .bar { gap: 0.65rem; }
-  .top nav { flex-wrap: wrap; }
+  .top nav { flex-wrap: wrap; max-width: 100%; }
   .top nav a { padding: 0.35rem 0.6rem; font-size: 0.86rem; }
   .brand img { width: 2.4rem; height: 2.4rem; }
   .brand { font-size: 1.15rem; }

@@ -13,6 +13,9 @@ Lzon Poke sử dụng cơ sở dữ liệu quan hệ thực tế cho toàn bộ 
 ```mermaid
 erDiagram
     USERS ||--o{ SESSIONS : "has active"
+    USERS ||--o{ CHAT_TURNS : "asks"
+    USERS ||--o{ PRODUCT_VIEWS : "views"
+    PRODUCTS ||--o{ PRODUCT_VIEWS : "viewed"
     USERS ||--o{ SHOP_ORDERS : "places"
     USERS ||--o{ WISHLIST : "saves"
     PRODUCTS ||--o{ WISHLIST : "saved_in"
@@ -29,6 +32,18 @@ erDiagram
         bigint created_at
     }
 
+    CHAT_TURNS {
+        bigint id PK
+        bigint user_id FK
+        text question
+        text reply
+        bigint created_at
+    }
+    PRODUCT_VIEWS {
+        bigint user_id PK,FK
+        bigint product_id PK,FK
+        bigint viewed_at
+    }
     SESSIONS {
         text id PK "SHA-256(session_token)"
         bigint user_id FK
@@ -107,6 +122,8 @@ erDiagram
 | `shop_orders` | `PK(id)`, `FK(user_id → users.id)`, `UNIQUE(user_id, request_key)`, `INDEX(user_id, id)` | Lưu đơn hàng. Ràng buộc `UNIQUE(user_id, request_key)` chống tạo trùng đơn khi gửi lặp yêu cầu. Toàn bộ tiền hàng (`subtotal`, `discount`, `total`) được tính lại trên máy chủ từ giá bảng `products`. |
 | `shop_order_items` | `PK(order_id, product_id)`, `FK(order_id)`, `FK(product_id)` | Chi tiết từng sản phẩm trong đơn, lưu cố định `name` và `price` tại thời điểm mua để không bị sai lệch nếu giá sản phẩm đổi sau này. |
 | `wishlist` | `PK(user_id, product_id)`, `FK(user_id ON DELETE CASCADE)`, `FK(product_id)` | Danh sách sản phẩm yêu thích riêng của từng tài khoản. |
+| `chat_turns` | `PK(id)`, `INDEX(user_id, id)` | 20 lượt hỏi đáp gần nhất mỗi tài khoản. Câu trả lời dạng JSON lưu mã sản phẩm để lấy lại thông tin hiện tại. Người dùng được xóa lịch sử của mình. |
+| `product_views` | `PK(user_id, product_id)` | Lưu lần xem gần nhất của tối đa 12 sản phẩm mỗi tài khoản để xếp hạng gợi ý. |
 
 ## Quy ước dữ liệu và giao dịch
 

@@ -1,4 +1,4 @@
-export function setupSupport({ api, link, node, photo, formatMoney, statusLabels, loginUrl }) {
+export function setupSupport({ api, link, node, photo, formatMoney, statusLabels, loginUrl, signedIn }) {
   const launcher = document.querySelector('.support-link');
   const panel = document.querySelector('#support');
   const log = panel.querySelector('.chat-log');
@@ -7,13 +7,64 @@ export function setupSupport({ api, link, node, photo, formatMoney, statusLabels
   const prompts = panel.querySelector('.chat-prompts');
   const buttons = panel.querySelectorAll('.chat-tools button');
   const contact = panel.querySelector('#chat-contact');
+  const clear = panel.querySelector('#chat-clear');
+  const ai = panel.querySelector('#use-gemini');
+  const info = panel.querySelector('#chat-info');
+  const defaultInfo = info.textContent;
+  const welcome = log.firstElementChild;
+  const historyPath = '/api/me/support';
   let busy = false;
+  let loaded = false;
+
+  function lock(value) {
+    busy = value;
+    for (const button of buttons) button.disabled = value;
+    clear.disabled = ai.disabled = value;
+  }
+
+  async function loadHistory() {
+    lock(true);
+    panel.querySelector('.chat-account').hidden = false;
+    info.textContent = 'Đang tải lịch sử…';
+    try {
+      const { turns, aiAvailable } = await api(historyPath);
+      ai.parentElement.hidden = !aiAvailable;
+      panel.querySelector('#chat-mode').hidden = aiAvailable;
+      info.textContent = defaultInfo;
+      for (const turn of turns) {
+        const reply = node('div', undefined, 'chat-reply');
+        if (turn.reply.action === 'orders') {
+          reply.append(link('Xem đơn hàng của tôi →', '/orders'));
+        } else renderReply(reply, turn.reply);
+        reply.append(node('small', new Date(turn.created_at).toLocaleString('vi-VN'), 'chat-stamp'));
+        log.append(node('div', turn.question, 'chat-question'), reply);
+      }
+      loaded = true;
+      log.scrollTop = log.scrollHeight;
+    } catch { info.textContent = 'Chưa tải được lịch sử. Đóng rồi mở lại để thử lại.'; }
+    finally { lock(false); }
+  }
+
+  ai.addEventListener('change', () => {
+    info.textContent = ai.checked ? 'Câu hỏi tư vấn sẽ gửi tới Google. Không nhập thông tin cá nhân.' : defaultInfo;
+  });
+  clear.addEventListener('click', async () => {
+    if (busy || !confirm('Xóa lịch sử trò chuyện của bạn trên mọi thiết bị?')) return;
+    lock(true);
+    try {
+      await api(historyPath, 'DELETE');
+      log.replaceChildren(welcome);
+      input.value = '';
+    } catch (error) { info.textContent = error.message; }
+    finally { lock(false); }
+  });
 
   function toggle(open) {
     panel.hidden = !open;
     launcher.hidden = open;
     launcher.setAttribute('aria-expanded', String(open));
     if (open) {
+      if (signedIn && !loaded && !busy) loadHistory();
       input.focus({ preventScroll: true });
       log.scrollTop = log.scrollHeight;
     } else launcher.focus({ preventScroll: true });
@@ -50,31 +101,37 @@ export function setupSupport({ api, link, node, photo, formatMoney, statusLabels
     reply.append(link('Xem đơn hàng của tôi →', '/orders'));
   }
 
+  function renderReply(reply, result) {
+    reply.textContent = result.text;
+    for (const product of result.products || []) reply.append(productCard(product));
+    if (result.filters) reply.append(link('Xem tất cả mẫu phù hợp →', '/?' + new URLSearchParams(result.filters) + '#catalog'));
+    if (result.action === 'cart') reply.append(link('Mở giỏ hàng →', '/cart'));
+    if (result.action === 'contact') {
+      const messenger = contact.cloneNode(true);
+      messenger.removeAttribute('id');
+      messenger.textContent = 'Mở Messenger ↗';
+      reply.append(messenger);
+    }
+    if (result.ai) reply.append(node('small', 'Gemini · Kiểm tra lại thông tin trên thẻ sản phẩm.', 'chat-stamp'));
+    if (result.fallback) reply.append(node('small', 'Gemini chưa phản hồi. Đang dùng kịch bản của shop.', 'chat-stamp'));
+    if (result.unsaved) reply.append(node('small', 'Lượt này không lưu vào lịch sử.', 'chat-stamp'));
+  }
+
   async function ask(question) {
     const message = question.trim();
     if (busy || !message) return;
-    busy = true;
-    for (const button of buttons) button.disabled = true;
+    lock(true);
     const pending = node('div', 'Đang tra cứu…', 'chat-reply');
     const reply = node('div', undefined, 'chat-reply');
     log.append(node('div', message, 'chat-question'), pending);
     while (log.childElementCount > 41) log.children[1].remove();
     log.scrollTop = log.scrollHeight;
     try {
-      const result = await api('/api/shop/support', 'POST', { message });
+      const result = await api(signedIn ? historyPath : '/api/shop/support', 'POST', { message, ai: ai.checked });
       if (result.action === 'orders') {
         await showOrders(reply, result.id);
       } else {
-        reply.textContent = result.text;
-        for (const product of result.products || []) reply.append(productCard(product));
-        if (result.filters) reply.append(link('Xem tất cả mẫu phù hợp →', '/?' + new URLSearchParams(result.filters) + '#catalog'));
-        if (result.action === 'cart') reply.append(link('Mở giỏ hàng →', '/cart'));
-        if (result.action === 'contact') {
-          const messenger = contact.cloneNode(true);
-          messenger.removeAttribute('id');
-          messenger.textContent = 'Mở Messenger ↗';
-          reply.append(messenger);
-        }
+        renderReply(reply, result);
       }
     } catch (error) {
       if (error.status === 401) {
@@ -86,8 +143,7 @@ export function setupSupport({ api, link, node, photo, formatMoney, statusLabels
       }
     } finally {
       pending.replaceWith(reply);
-      busy = false;
-      for (const button of buttons) button.disabled = false;
+      lock(false);
       log.scrollTop = Math.min(reply.offsetTop - 8, log.scrollHeight - log.clientHeight);
     }
   }

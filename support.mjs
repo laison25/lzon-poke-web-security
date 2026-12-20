@@ -65,7 +65,7 @@ export async function answerQuestion(message, findProducts) {
   const filters = productQuery(text.replace(/\b(tra cuu|kiem tra)\b/g, ' '));
   if (!filters) return { text: 'Bạn thử nhập tên mẫu như “Pikachu”, mã SKU hoặc ngân sách như “dưới 2 triệu” nhé.' };
   const matches = await findProducts({ ...filters, preview: true });
-  if (!matches.length) return { text: 'Mình chưa tìm thấy mẫu phù hợp. Bạn thử tên ngắn hơn, đổi mức giá hoặc nhắn shop để được tư vấn nhé.', action: 'contact' };
+  if (!matches.length) return { text: 'Mình chưa tìm thấy mẫu phù hợp. Bạn thử tên ngắn hơn, đổi mức giá hoặc nhắn shop để được tư vấn nhé.', action: 'contact', noMatch: true };
   const products = matches.slice(0, 3);
   const result = { text: products.length === 1 ? 'Mình tìm thấy mẫu này.' : 'Bạn xem thử các mẫu này nhé.', products };
   if (matches.length > products.length) {

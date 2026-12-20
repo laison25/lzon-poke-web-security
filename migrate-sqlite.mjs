@@ -9,6 +9,8 @@ const tables = {
   shop_orders: 'id user_id request_key customer_name email phone address note method status payment subtotal discount total coupon created_at',
   shop_order_items: 'order_id product_id name price quantity',
   wishlist: 'user_id product_id',
+  chat_turns: 'id user_id question reply created_at',
+  product_views: 'user_id product_id viewed_at',
   audit: 'id event actor target created_at',
 };
 const source = new DatabaseSync(sourcePath, { readOnly: true });
