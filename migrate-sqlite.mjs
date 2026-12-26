@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { checkFactorKey } from './account-security.mjs';
 import { openDatabase } from './db.mjs';
 
 const sourcePath = process.argv[2];
@@ -6,6 +7,9 @@ if (!sourcePath || !process.env.DATABASE_URL) throw new Error('Cần đường d
 const tables = {
   users: 'id name email password_hash role active created_at',
   products: 'id name category studio description price old_price stock rating reviews sku size_label image featured archived',
+  product_images: 'image_key mime bytes uploaded_by created_at',
+  authenticators: 'user_id sealed enabled expires_at last_step setup_session',
+  recovery_codes: 'user_id code_hash',
   shop_orders: 'id user_id request_key customer_name email phone address note method status payment subtotal discount total coupon created_at',
   shop_order_items: 'order_id product_id name price quantity',
   wishlist: 'user_id product_id',
@@ -31,6 +35,10 @@ try {
         if (!available) continue;
         const sql = `INSERT INTO ${name} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`;
         for (const row of source.prepare(`SELECT ${columns.join(', ')} FROM ${name}`).iterate()) {
+          if (name === 'authenticators') {
+            if (!row.enabled) continue;
+            checkFactorKey(process.env.TOTP_KEY?.trim(), row);
+          }
           // Legacy demo passwords were tracked in an earlier Git revision.
           if (name === 'users' && /^thanhvien\d+@example\.test$/i.test(row.email)) row.active = 0;
           await target.run(sql, ...columns.map((column) => row[column]));

@@ -1,3 +1,9 @@
+#forgot { justify-self: end; font-size: .92rem; }
+#pair-qr { display: block; max-width: 100%; height: auto; margin: 1rem auto; border-radius: .8rem; }
+#pair-key, #backup-list { overflow-wrap: anywhere; white-space: pre-wrap; color: var(--cyan); line-height: 1.8; }
+#backup-list { user-select: all; font-size: .95rem; }
+#factor-form summary { color: var(--cyan); cursor: pointer; }
+#backup p { margin-top: .8rem; }
 :root {
   color-scheme: dark;
   font-family: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, sans-serif;

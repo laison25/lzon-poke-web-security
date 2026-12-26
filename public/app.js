@@ -4,9 +4,12 @@ const app = document.querySelector('#app');
 const $ = (selector) => document.querySelector(selector);
 const template = (name) => $(`#${name}-template`).content.cloneNode(true);
 const roleLabel = { admin: 'Quản trị viên', member: 'Thành viên' };
-const viewLabel = { users: 'Người dùng', audit: 'Nhật ký hoạt động', checks: 'Quản lý & Kiểm thử bảo mật', overview: 'Tổng quan',
+const viewLabel = { twofactor: 'Xác thực hai lớp', users: 'Người dùng', audit: 'Nhật ký hoạt động', checks: 'Quản lý & Kiểm thử bảo mật', overview: 'Tổng quan',
   profile: 'Hồ sơ cá nhân', sessions: 'Phiên đăng nhập', activity: 'Lịch sử bảo mật', password: 'Đổi mật khẩu' };
 const eventLabel = {
+  otp_enabled: 'Bật xác thực hai lớp', otp_failed: 'Sai mã xác thực', otp_disabled: 'Tắt xác thực hai lớp',
+  reset_requested: 'Yêu cầu đặt lại mật khẩu', password_reset: 'Đặt lại mật khẩu qua email',
+  reset_delivery_failed: 'Không gửi được thư đặt lại mật khẩu', image_uploaded: 'Tải ảnh lên', image_deleted: 'Xóa ảnh',
   admin_created: 'Tạo quản trị viên', registered: 'Đăng ký tài khoản', login: 'Đăng nhập',
   login_failed: 'Đăng nhập thất bại', logout: 'Đăng xuất', profile_updated: 'Cập nhật hồ sơ',
   password_changed: 'Đổi mật khẩu', role_admin: 'Cấp quyền quản trị', role_member: 'Chuyển về thành viên',
@@ -82,6 +85,8 @@ function renderAuth(mode = 'login', email = '', message = '', error = false) {
   const messageNode = $('#auth-notice');
   const toggle = $('.reveal');
   const switchButton = $('#auth-switch');
+  $('#forgot').hidden = register;
+  $('#forgot').onclick = () => recoveryForm(null, form.elements.email.value);
   $('#auth-title').textContent = register ? 'Tạo tài khoản' : 'Đăng nhập';
   $('#auth-intro').textContent = register ? 'Tạo tài khoản để đặt hàng và lưu những mẫu figure bạn thích.' : 'Đăng nhập để xem bộ sưu tập yêu thích và theo dõi đơn hàng.';
   $('#auth-submit').textContent = register ? 'Tạo tài khoản' : 'Đăng nhập';
@@ -108,6 +113,15 @@ function renderAuth(mode = 'login', email = '', message = '', error = false) {
     switchButton.disabled = true;
     try {
       const result = await api(`/api/${mode}`, { method: 'POST', body });
+      if (result.requiresOtp) {
+        $('#login-code').hidden = false;
+        form.elements.code.disabled = false;
+        form.elements.code.required = true;
+        form.elements.code.focus();
+        $('#auth-submit').textContent = 'Xác nhận đăng nhập';
+        $('#auth-intro').textContent = 'Nhập mã từ Google Authenticator hoặc mã dự phòng. Nếu vừa dùng mã trên điện thoại, hãy chờ mã mới.';
+        return;
+      }
       if (register) {
         renderAuth('login', body.email, result.message);
         $('#auth-title').focus();
@@ -119,6 +133,94 @@ function renderAuth(mode = 'login', email = '', message = '', error = false) {
       switchButton.disabled = false;
     }
   });
+}
+
+function recoveryForm(token, email = '') {
+  session = undefined;
+  app.replaceChildren(template('auth'));
+  app.removeAttribute('aria-busy');
+  const form = $('#auth-form');
+  const info = $('#auth-notice');
+  $('#auth-title').textContent = token ? 'Đặt lại mật khẩu' : 'Quên mật khẩu';
+  $('#auth-intro').textContent = token ? 'Mật khẩu mới cần từ 15 đến 128 ký tự.' : 'Nhập email của tài khoản để nhận liên kết có hiệu lực trong 15 phút.';
+  $('#switch-label').textContent = '';
+  $('#auth-switch').textContent = 'Quay lại đăng nhập';
+  $('#auth-switch').onclick = () => renderAuth('login', email);
+  const submit = $('#auth-submit');
+  form.replaceChildren();
+  function add(label, name, type, autocomplete) {
+    const wrap = element('label', label);
+    const input = Object.assign(element('input'), { name, type, autocomplete, required: true });
+    wrap.append(input);
+    form.append(wrap);
+    return input;
+  }
+  if (token) {
+    add('Mật khẩu mới', 'password', 'password', 'new-password');
+    add('Nhập lại mật khẩu', 'confirmation', 'password', 'new-password');
+  } else add('Email', 'email', 'email', 'username').value = email;
+  submit.textContent = token ? 'Đặt lại mật khẩu' : 'Gửi liên kết';
+  form.append(submit);
+  bindForm(form, info, async body => {
+    if (token && body.password !== body.confirmation) throw new Error('Hai mật khẩu chưa khớp.');
+    const result = await api(token ? '/api/reset-password' : '/api/forgot-password',
+      { method: 'POST', body: token ? { token, password: body.password } : { email: body.email } });
+    if (form.isConnected) renderAuth('login', body.email || '', result.message);
+  });
+}
+
+async function renderFactor(messageNode) {
+  const form = $('#factor-form');
+  const submit = form.querySelector('button');
+  const { password, code } = form.elements;
+  const status = $('#factor-status');
+  const revealCode = hint => {
+    code.disabled = false;
+    code.placeholder = hint;
+    code.closest('label').hidden = false;
+  };
+  try {
+    const { available, enabled, remaining } = await api('/api/me/2fa');
+    if (!form.isConnected) return;
+    status.textContent = enabled ? 'Đang bật · Còn ' + remaining + ' mã dự phòng' : 'Chưa bật';
+    if (!available && !enabled) {
+      status.textContent = 'Máy chủ chưa cấu hình xác thực hai lớp.';
+      password.disabled = true;
+      return;
+    }
+    let step = enabled ? 'disable' : 'setup';
+    if (enabled) {
+      revealCode('Mã mới hoặc mã dự phòng');
+      submit.textContent = 'Tắt xác thực hai lớp';
+    }
+    submit.disabled = false;
+    bindForm(form, messageNode, async body => {
+      const result = await api('/api/me/2fa/' + step, { method: 'POST', body });
+      if (!form.isConnected) return;
+      form.reset();
+      if (step === 'setup') {
+        step = 'confirm';
+        password.disabled = true;
+        password.closest('label').hidden = true;
+        $('#pair-device').hidden = false;
+        $('#pair-qr').src = result.qr;
+        $('#pair-key').textContent = result.secret;
+        status.textContent = 'Quét mã để liên kết thiết bị';
+        revealCode('6 chữ số trên điện thoại');
+        submit.textContent = 'Xác nhận và bật';
+        code.focus();
+      } else if (step === 'confirm') {
+        form.remove();
+        $('#backup').hidden = false;
+        $('#backup-list').textContent = result.codes.join('\n');
+        $('#backup-done').onclick = () => showView('twofactor');
+        notice(messageNode, 'Đã bật xác thực hai lớp. Các phiên khác đã kết thúc.');
+      } else {
+        showView('twofactor');
+        notice(messageNode, 'Đã tắt xác thực hai lớp.');
+      }
+    });
+  } catch (error) { if (form.isConnected) notice(messageNode, error.message, true); }
 }
 
 function initial(name) {
@@ -163,12 +265,12 @@ function renderShell() {
   });
   const adminViews = ['users', 'audit', 'checks'];
   const defaultView = isAdmin
-    ? (adminViews.includes(requestedView) ? requestedView : 'users')
-    : (['overview', 'profile', 'sessions', 'activity', 'password'].includes(requestedView) ? requestedView : 'overview');
+    ? (requestedView === 'twofactor' ? requestedView : adminViews.includes(requestedView) ? requestedView : 'users')
+    : (['overview', 'profile', 'sessions', 'activity', 'password', 'twofactor'].includes(requestedView) ? requestedView : 'overview');
   showView(defaultView);
 }
 
-const renderView = { users: renderUsers, audit: renderAudit, checks: renderChecks, overview: renderOverview,
+const renderView = { twofactor: renderFactor, users: renderUsers, audit: renderAudit, checks: renderChecks, overview: renderOverview,
   profile: renderProfile, sessions: renderSessions, activity: renderActivity, password: renderPassword };
 
 function renderChecks(messageNode) {
@@ -516,7 +618,11 @@ async function renderAudit(messageNode) {
   }
 }
 
-try {
+const resetToken = new URLSearchParams(location.hash.slice(1)).get('reset');
+if (resetToken) {
+  history.replaceState(null, '', '/account');
+  recoveryForm(resetToken);
+} else try {
   session = await api('/api/me');
   renderShell();
 } catch (error) {

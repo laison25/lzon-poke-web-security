@@ -14,8 +14,11 @@
   "dependencies": {
     "@expo-google-fonts/be-vietnam-pro": "^0.4.1",
     "linkedom": "^0.18.15",
+    "otpauth": "^9.6.0",
     "pdfkit": "^0.21.0",
     "pg": "^8.23.1",
+    "qrcode": "^1.5.4",
+    "sharp": "^0.35.6",
     "write-excel-file": "^4.1.21"
   }
 }

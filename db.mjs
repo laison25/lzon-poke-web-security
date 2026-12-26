@@ -2,6 +2,11 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { readFile } from 'node:fs/promises';
 import { openStore } from './store.mjs';
 
+export async function installExtensions(db) {
+  const sql = await readFile(new URL('./extensions.sql', import.meta.url), 'utf8');
+  await db.exec(db.engine === 'sqlite' ? sql.replace('bytes bytea', 'bytes BLOB') : sql);
+}
+
 export function sqliteDatabase(sqlite) {
   const scope = new AsyncLocalStorage();
   let tail = Promise.resolve();
@@ -60,7 +65,7 @@ export async function postgresDatabase(pool) {
     close: () => pool.end(),
   };
   const schema = await readFile(new URL('./schema-postgres.sql', import.meta.url), 'utf8');
-  await db.transaction(() => db.exec(schema));
+  await db.transaction(async () => { await db.exec(schema); await installExtensions(db); });
   return db;
 }
 

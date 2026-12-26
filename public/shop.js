@@ -1,3 +1,4 @@
+import { overview, connectOrders, imagePicker, library } from './admin.js';
 import { setText } from './dom-text.js';
 import { setupSupport } from './support.js';
 import { recommend, revenuePanel } from './insights.js';
@@ -103,10 +104,11 @@ function bind(form, notice, work) {
 
 async function api(path, method = 'GET', body) {
   const headers = { Accept: 'application/json' };
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const upload = body instanceof File;
+  if (body !== undefined) headers['Content-Type'] = upload ? body.type : 'application/json';
   if (method !== 'GET' && session) headers['X-CSRF-Token'] = session.csrf;
   let response;
-  try { response = await fetch(path, { method, headers, body: JSON.stringify(body) }); }
+  try { response = await fetch(path, { method, headers, body: upload ? body : JSON.stringify(body) }); }
   catch { throw new Error('Không kết nối được với cửa hàng.'); }
   const data = await response.json();
   if (!response.ok) throw Object.assign(new Error(data.message), { status: response.status });
@@ -155,7 +157,7 @@ function showToast(text, error = false) {
 
 function photo(image, name) {
   const element = node('img');
-  element.src = `/shop-images/${encodeURIComponent(image)}`;
+  element.src = `/api/images?id=${encodeURIComponent(image)}`;
   element.alt = name;
   element.loading = 'lazy';
   return element;
@@ -582,21 +584,29 @@ function productEditor(images, onSave) {
     inputs.append(field(label, name, { type: 'number', min: name === 'price' ? 1 : 0, required: true }));
   }
   const description = field('Mô tả', 'description', { maxLength: 3000 }, 'textarea');
-  const photoField = selectField('Ảnh sản phẩm', 'image', images.map((image) => [image, image]));
+  const notice = messageBox();
+  const picker = imagePicker({ node, field, selectField, images, api, notice });
+  dialog.addEventListener('close', picker.dispose);
   const featured = field('Sản phẩm nổi bật', 'featured', { type: 'checkbox' });
   const archived = field('Ẩn khỏi cửa hàng', 'archived', { type: 'checkbox' });
   featured.className = archived.className = 'check';
   const actions = node('div', undefined, 'actions');
   const cancel = button('Hủy');
   cancel.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('cancel', event => { if (cancel.disabled) event.preventDefault(); });
   actions.append(cancel, submitButton('Lưu sản phẩm'));
-  const notice = messageBox();
-  form.append(title, inputs, description, photoField, featured, archived, notice, actions);
+  form.append(title, inputs, description, picker.box, featured, archived, notice, actions);
   dialog.append(form);
   let selectedId = null;
   bind(form, notice, async (data) => {
-    await api('/api/admin/products', 'PUT', { ...data, id: selectedId, price: Number(data.price), old_price: Number(data.old_price),
-      stock: Number(data.stock), featured: form.elements.featured.checked, archived: form.elements.archived.checked });
+    const id = selectedId;
+    const selected = { featured: form.elements.featured.checked, archived: form.elements.archived.checked };
+    cancel.disabled = true;
+    try {
+      const image = await picker.save();
+      await api('/api/admin/products', 'PUT', { ...data, image, id, price: Number(data.price), old_price: Number(data.old_price),
+        stock: Number(data.stock), ...selected });
+    } finally { cancel.disabled = false; }
     dialog.close();
     await onSave();
   });
@@ -607,16 +617,40 @@ function productEditor(images, onSave) {
     title.textContent = selectedId ? 'Sửa sản phẩm' : 'Thêm sản phẩm';
     for (const input of form.querySelectorAll('input, select, textarea')) {
       if (input.type === 'checkbox') input.checked = Boolean(product[input.name]);
-      else input.value = product[input.name] ?? (input.name === 'image' ? images[0] : input.type === 'number' ? 0 : '');
+      else input.value = product[input.name] ?? (input.type === 'number' ? 0 : '');
     }
+    picker.update();
     dialog.showModal();
   } };
 }
 
-async function adminPage(active = 'products', feedback = '') {
+let adminVersion = 0;
+async function adminPage(active = 'overview', feedback = '') {
   if (!requireUser('/shop-admin', 'Quản lý cửa hàng', true)) return;
-  const data = await api('/api/admin/shop' + (active === 'orders' ? '' : '?orders=0'));
+  const version = ++adminVersion;
+  const [data, detail] = await Promise.all([
+    api('/api/admin/shop' + (active === 'orders' ? '' : '?orders=0')),
+    active === 'overview' ? api('/api/admin/dashboard') : active === 'images' ? api('/api/admin/images') : null,
+  ]);
+  if (version !== adminVersion) return;
+  document.body.classList.add('admin-view');
   heading('Quản lý cửa hàng');
+  const status = node('span', 'Đang kết nối…', 'order-live');
+  main.querySelector('.page-title').append(status);
+  const incoming = button('', 'button secondary incoming');
+  incoming.hidden = true;
+  incoming.onclick = () => adminPage('orders').catch(e => showToast(e.message, true));
+  main.append(incoming);
+  connectOrders(data.latestId, status, order => {
+    const text = 'Đơn mới #' + order.id + ' · ' + formatMoney(order.total);
+    showToast(text);
+    if (active === 'overview') {
+      adminPage('overview', text).catch(e => showToast(e.message, true));
+    } else {
+      incoming.textContent = text + ' · Xem đơn hàng →';
+      incoming.hidden = false;
+    }
+  });
   const metrics = node('div', undefined, 'metrics');
   const low = data.products.filter(p => !p.archived && p.stock < 5).sort((a, b) => a.stock - b.stock);
   for (const [label, value] of [['Sản phẩm đang bán', data.stats.products], ['Tổng đơn hàng', data.stats.orders], ['Đơn chờ xác nhận', data.stats.pending]]) {
@@ -635,8 +669,9 @@ async function adminPage(active = 'products', feedback = '') {
     main.append(banner);
   }
   const tabs = node('div', undefined, 'actions');
+  tabs.classList.add('admin-tabs');
   const notice = messageBox();
-  for (const [tab, label] of [['products', 'Sản phẩm'], ['stock', 'Sắp hết hàng (' + low.length + ')'], ['orders', 'Đơn hàng'], ['sales', 'Doanh thu']]) {
+  for (const [tab, label] of [['overview', 'Tổng quan'], ['products', 'Sản phẩm'], ['images', 'Thư viện ảnh'], ['stock', 'Sắp hết hàng (' + low.length + ')'], ['orders', 'Đơn hàng'], ['sales', 'Doanh thu']]) {
     const control = button(label, `button ${active === tab ? 'primary' : 'secondary'}`);
     control.disabled = active === tab;
     control.addEventListener('click', () => adminPage(tab).catch((error) => message(notice, error.message, true)));
@@ -645,7 +680,13 @@ async function adminPage(active = 'products', feedback = '') {
   tabs.append(link('Người dùng và nhật ký', '/account', 'button secondary'), link('Kiểm thử bảo mật', '/account?view=checks', 'button secondary'));
   main.append(tabs, notice);
   message(notice, feedback);
-  if (active === 'sales') {
+  if (active === 'overview') {
+    main.append(overview(detail, { node, link, formatMoney, date, statusLabels }),
+      revenuePanel({ api, node, link, table, addRow, formatMoney }));
+  } else if (active === 'images') {
+    main.append(node('p', 'Tải ảnh trong phần Thêm hoặc Sửa sản phẩm. Chỉ có thể xóa ảnh không còn gắn với sản phẩm nào, kể cả sản phẩm ẩn.', 'muted'),
+      library(detail.images, { node, button, api, refresh: () => adminPage('images', 'Đã xóa ảnh.'), error: e => showToast(e, true) }));
+  } else if (active === 'sales') {
     main.append(revenuePanel({ api, node, link, table, addRow, formatMoney }));
   } else if (active === 'products' || active === 'stock') {
     const editor = productEditor(data.images, () => adminPage(active, 'Đã lưu sản phẩm.'));

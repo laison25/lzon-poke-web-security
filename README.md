@@ -9,6 +9,26 @@
 
 ---
 
+## Bản nâng cấp cửa hàng
+
+- **Quản lý cửa hàng → Tổng quan** hiển thị đơn mới, doanh thu, số tiền mô phỏng, sản phẩm bán chạy, số tài khoản dùng 2FA, sự kiện bảo mật và số lần đăng nhập trong 24 giờ. Khi có đơn mới, màn hình nhận thông báo trực tiếp qua Server-Sent Events. Ở tab khác của trang quản trị, bấm thông báo để xem đơn mà vẫn giữ được biểu mẫu đang nhập.
+- **Sản phẩm → Thêm sản phẩm / Sửa → Tải ảnh mới** nhận JPG, PNG và WebP tĩnh, tối đa 5 MiB và 16 triệu điểm ảnh. Xem trước rồi lưu. Máy chủ kiểm tra dữ liệu và chuyển sang WebP. **Thư viện ảnh** cho phép xem ảnh đã tải lên và xóa ảnh chưa dùng. Nếu lưu sản phẩm thất bại sau khi tải ảnh, ảnh còn trong thư viện để chọn lại.
+- **Tài khoản → Xác thực hai lớp** yêu cầu mật khẩu hiện tại. Quét mã QR bằng Google Authenticator và nhập mã 6 số trong vòng 10 phút. Khi xác nhận thành công, lưu 6 mã dự phòng ở nơi an toàn. Mỗi mã chỉ dùng một lần. Lúc đăng nhập lại, chờ mã mới nếu vừa dùng mã trên điện thoại. Có thể dùng mã dự phòng thay mã điện thoại để đăng nhập hoặc tắt 2FA.
+- **Đăng nhập → Quên mật khẩu?** gửi liên kết dùng một lần, hết hạn sau 15 phút. Liên kết mới thay liên kết cũ. Đổi mật khẩu thành công sẽ đăng xuất các phiên cũ và giữ nguyên 2FA.
+
+### Cấu hình khi triển khai trên Render
+
+1. Giữ `DATABASE_URL` của Neon và tên miền HTTPS trong `APP_ORIGIN`. Đảm bảo đã sao lưu dữ liệu và đã thay mọi thông tin kết nối từng lộ trong ảnh chụp.
+2. Đặt `TOTP_KEY` một lần trong Environment. Tạo giá trị bằng lệnh dưới đây trên máy cá nhân, lưu trong trình quản lý mật khẩu và giữ nguyên sau mỗi lần deploy. Không dùng khóa mẫu, không đưa khóa vào Git. Nếu mất khóa, các mã từ ứng dụng có thể không dùng được. Với SQLite cục bộ, ứng dụng tự tạo khóa trong `data/totp.key` khi chưa đặt biến.
+3. Để gửi thư thật, đặt `RESEND_API_KEY` và `MAIL_FROM` (địa chỉ thuộc tên miền đã xác minh tại [Resend](https://resend.com/docs/api-reference/emails/send-email)). Chỉ đặt `ADMIN_RESET_EMAIL` nếu đó chính xác là email đăng nhập của quản trị viên và bạn kiểm soát hộp thư đó. Nếu bỏ trống, chỉ thành viên có thể đặt lại qua email. Tránh gửi đến địa chỉ mẫu.
+4. Build bằng `npm ci` với các gói tùy chọn của sharp. Sau khi deploy, kiểm tra thư viện ảnh, đăng nhập bằng tài khoản thử và dùng hai trình duyệt để kiểm tra nhận đơn. Xem hướng dẫn chuyển dữ liệu trong [tài liệu database](docs/database.md).
+
+```powershell
+node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
+```
+
+Chạy `npm test` cho toàn bộ dự án hoặc `node --test test/upgrade.test.mjs` cho 5 nhóm kiểm thử mới. Các bài này chạy trong SQLite riêng và dùng bộ nhận thư cục bộ. Bộ 10 bài kiểm thử trong trang quản trị vẫn độc lập.
+
 ## Chức năng hệ thống
 
 | Vai trò | Chức năng |
@@ -29,7 +49,7 @@
 - `security-suite.mjs` & `check-security.mjs`: Bộ **10 bài kiểm thử bảo mật thực tế** chạy trong môi trường cô lập (`SQLite :memory:` + HTTP loopback nội bộ), không ảnh hưởng dữ liệu thật và không hardcode kết quả PASS.
 - `create-admin.mjs`, `migrate-sqlite.mjs`, `seed-demo.mjs`: Công cụ tạo quản trị viên qua stdin, chuyển dữ liệu SQLite → PostgreSQL và tạo dữ liệu demo cục bộ.
 
-Chi tiết 9 bảng, bao gồm `chat_turns`, `product_views` và sơ đồ ERD có tại [docs/database.md](docs/database.md).
+Chi tiết 13 bảng, bao gồm `chat_turns`, `product_views` và sơ đồ ERD có tại [docs/database.md](docs/database.md).
 
 ## Hỗ trợ khách hàng và quản lý bán hàng
 
@@ -45,14 +65,14 @@ Chi tiết 9 bảng, bao gồm `chat_turns`, `product_views` và sơ đồ ERD c
 
 1. **SQL Injection:** Toàn bộ truy vấn dùng tham số hóa (`?` / `$1`), cột sắp xếp kiểm tra whitelist `Object.hasOwn`.
 2. **Cross-Site Scripting (XSS):** Toàn bộ văn bản động render qua `textContent` (`public/dom-text.js`), không dùng `innerHTML`, kết hợp `Content-Security-Policy` chặn inline script.
-3. **Cross-Site Request Forgery (CSRF):** Kiểm tra chặt `Origin`, mã `X-CSRF-Token` theo phiên bằng `timingSafeEqual`, cookie `SameSite=Lax`, bắt buộc `Content-Type: application/json`.
+3. **Cross-Site Request Forgery (CSRF):** Kiểm tra chặt `Origin`, mã `X-CSRF-Token` theo phiên bằng `timingSafeEqual`, cookie `SameSite=Lax`, sử dụng JSON cho biểu mẫu và dữ liệu nhị phân cho API tải ảnh.
 4. **Brute Force:** Giới hạn 10 lượt đăng nhập sai/15 phút theo từng email và ngưỡng phụ theo kết nối, trả HTTP `429`, ghi log `login_failed` vào bảng `audit`.
 5. **Password Hashing:** Băm `scrypt` (`N=32768, r=8, p=3`) với salt ngẫu nhiên 16 byte riêng cho mỗi mật khẩu, so sánh hằng thời gian `timingSafeEqual`, không trả `password_hash` qua API.
 6. **Role-Based Access Control (RBAC):** Kiểm tra quyền quản trị tại tầng API (`/api/admin/*`) và kiểm tra lại trong giao dịch DB; chặn tự gán `role: "admin"` khi đăng ký; cấm admin tự khóa hoặc tự hạ quyền.
 7. **Session Security:** Token phiên 256-bit chỉ gửi qua cookie, DB lưu bản băm SHA-256; hết hạn 8 giờ; xoay vòng phiên khi đăng nhập lại; thu hồi toàn bộ phiên khi đổi mật khẩu, đổi vai trò hoặc khóa tài khoản.
 8. **Cookie Security & Security Headers:** Trên HTTPS dùng tiền tố `__Host-vilock`, cờ `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` (không đặt `Domain`), kèm `Strict-Transport-Security`, `CSP`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `COOP`, `CORP`, `Cache-Control: no-store`.
 9. **Insecure Direct Object References (IDOR):** Mọi truy vấn xem đơn hàng, xác nhận thanh toán và thu hồi phiên đều ràng buộc chặt `user_id` của chủ sở hữu hiện tại.
-10. **Input Validation:** Kiểm tra kiểu, miền giá trị, độ dài, giới hạn payload 32 KB, ép `application/json`, tính lại toàn bộ giá và mã giảm giá trên máy chủ (bỏ qua giá client gửi lên).
+10. **Input Validation:** Kiểm tra kiểu, miền giá trị, độ dài, giới hạn JSON 32 KiB và ảnh 5 MiB, tính lại toàn bộ giá và mã giảm giá trên máy chủ (bỏ qua giá client gửi lên).
 
 Xem kịch bản trình diễn chi tiết cho giảng viên tại [docs/security-demo.md](docs/security-demo.md).
 
@@ -121,7 +141,7 @@ Mở Web Service `lzon-poke-node-shop` trên Render Dashboard → **Settings** v
 
 1. Đảm bảo `git status` không chứa file bí mật (`.env`, `data/`, `demo/tai-khoan-thanh-vien.txt`).
 2. Push bản cập nhật lên nhánh `main` của repository `https://github.com/laison25/lzon-poke-web-security`.
-3. Trên Render Dashboard, vào **Manual Deploy → Deploy latest commit** (hoặc chờ Auto-Deploy chạy xong). Khi khởi động lần đầu trên PostgreSQL trống, `schema-postgres.sql` tự tạo đầy đủ 9 bảng và ứng dụng tự nạp 18 sản phẩm mô hình.
+3. Trên Render Dashboard, vào **Manual Deploy → Deploy latest commit** (hoặc chờ Auto-Deploy chạy xong). Khi khởi động lần đầu trên PostgreSQL trống, `schema-postgres.sql` và `extensions.sql` tạo đủ 13 bảng và ứng dụng tự nạp 18 sản phẩm mô hình.
 
 ### Bước 4: Tạo tài khoản quản trị viên trên PostgreSQL triển khai
 

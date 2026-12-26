@@ -1,11 +1,10 @@
-import { readFileSync, readdirSync } from 'node:fs';
-import { writeAudit } from './db.mjs';
+import { readFileSync } from 'node:fs';
+import { importImages } from './images.mjs';
+import { writeAudit, installExtensions } from './db.mjs';
 import { customerRoutes } from './customer.mjs';
 import { reportRoute } from './reports.mjs';
 
 const seed = JSON.parse(readFileSync(new URL('./catalog.json', import.meta.url), 'utf8'));
-const imageFolder = new URL('./public/shop-images/', import.meta.url);
-export const images = readdirSync(imageFolder).filter((name) => /^(?:product-\d+|\d+)\.jpg$/.test(name));
 const orderStates = { pending: ['confirmed', 'cancelled'], awaiting_payment: ['pending', 'cancelled'],
   confirmed: ['shipping', 'cancelled'], shipping: ['completed'], completed: [], cancelled: [] };
 const paymentMethods = ['COD', 'BANK', 'QR_CODE', 'MOMO', 'CARD'];
@@ -48,14 +47,17 @@ export async function initializeShop(db) {
     ) STRICT;
     CREATE INDEX IF NOT EXISTS order_reporting ON shop_orders(status, created_at);
   `);
+  if (db.engine === 'sqlite') await installExtensions(db);
   await db.transaction(async () => {
-    if (await db.get('SELECT 1 FROM products LIMIT 1')) return;
-    for (const product of seed) await db.run(`INSERT INTO products (name, category, studio, description, price, old_price,
-      stock, rating, reviews, sku, size_label, image, featured) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, ...product);
+    if (!await db.get('SELECT 1 FROM products LIMIT 1')) {
+      for (const product of seed) await db.run(`INSERT INTO products (name, category, studio, description, price, old_price,
+        stock, rating, reviews, sku, size_label, image, featured) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, ...product);
+    }
+    await importImages(db);
   });
 }
 
-export function shopRoutes(db, { fail, readJson, requireSession, limit, gemini }) {
+export function shopRoutes(db, { fail, readJson, requireSession, limit, gemini, publishOrder }) {
   const text = (value) => typeof value === 'string' ? value.trim() : '';
   const integer = (value, min, max) => Number.isSafeInteger(value) && value >= min && value <= max;
   const isId = (value) => integer(value, 1, Number.MAX_SAFE_INTEGER);
@@ -152,7 +154,7 @@ export function shopRoutes(db, { fail, readJson, requireSession, limit, gemini }
         !paymentMethods.includes(method) || typeof requestKey !== 'string' || !/^[0-9a-f-]{36}$/.test(requestKey)) {
         fail(400, 'Kiểm tra tên, số điện thoại, địa chỉ và phương thức thanh toán.');
       }
-      return authenticatedWrite(sessionId, async (user) => {
+      const result = await authenticatedWrite(sessionId, async (user) => {
         const previous = await db.get('SELECT id FROM shop_orders WHERE user_id = ? AND request_key = ?', user.id, requestKey);
         if (previous) return { id: previous.id };
         const totals = await quote(items, coupon);
@@ -170,8 +172,10 @@ export function shopRoutes(db, { fail, readJson, requireSession, limit, gemini }
           await db.run('INSERT INTO shop_order_items VALUES (?, ?, ?, ?, ?)', id, item.id, item.name, item.price, item.quantity);
         }
         await writeAudit(db, 'order_created', user.email, user.email);
-        return { id };
+        return { id, created: true };
       });
+      if (result.created) publishOrder();
+      return { id: result.id };
     }],
     ['GET /api/shop/orders', async ({ user, url }) => {
       const id = url.searchParams.get('id');
@@ -201,7 +205,9 @@ export function shopRoutes(db, { fail, readJson, requireSession, limit, gemini }
       });
     }],
     ['GET /api/admin/shop', async ({ url }) => ({
-      products: await db.all('SELECT * FROM products ORDER BY archived, id DESC'), images,
+      products: await db.all('SELECT * FROM products ORDER BY archived, id DESC'),
+      images: (await db.all('SELECT image_key FROM product_images ORDER BY created_at DESC, image_key')).map(row => row.image_key),
+      latestId: (await db.get('SELECT coalesce(max(id), 0) AS id FROM shop_orders')).id,
       orders: url.searchParams.get('orders') === '0' ? [] : await Promise.all((await db.all(`SELECT id, customer_name, email, phone, address, note, method, status, payment, total,
         created_at FROM shop_orders ORDER BY id DESC LIMIT 100`))
         .map(async (order) => ({ ...order, items: await orderItems(order.id), transitions: orderStates[order.status] }))),
@@ -218,8 +224,9 @@ export function shopRoutes(db, { fail, readJson, requireSession, limit, gemini }
       if ((id !== null && !isId(id)) || name.length < 2 || name.length > 180 || !category || category.length > 100 ||
         studio.length > 100 || description.length > 3000 || !sku || sku.length > 80 || size.length > 80 ||
         !integer(price, 1, 1_000_000_000) || !integer(old_price, 0, 1_000_000_000) || !integer(stock, 0, 100_000) ||
-        !images.includes(image) || typeof featured !== 'boolean' || typeof archived !== 'boolean') fail(400, 'Kiểm tra thông tin sản phẩm.');
+        typeof image !== 'string' || image.length > 80 || typeof featured !== 'boolean' || typeof archived !== 'boolean') fail(400, 'Kiểm tra thông tin sản phẩm.');
       return authenticatedWrite(sessionId, async (user) => {
+        if (!await db.get('SELECT 1 FROM product_images WHERE image_key = ?', image)) fail(400, 'Hãy chọn ảnh hợp lệ.');
         const duplicate = await db.get('SELECT id FROM products WHERE lower(sku) = lower(?)', sku);
         if (duplicate && duplicate.id !== id) fail(409, 'SKU đã tồn tại.');
         const values = [name, category, studio, description, price, old_price, stock, sku, size, image, Number(featured), Number(archived)];

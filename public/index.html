@@ -27,6 +27,8 @@
             <label id="register-name" hidden>Họ và tên<input name="name" autocomplete="name" placeholder="Nguyễn Văn An" maxlength="80"></label>
             <label>Email<input type="email" name="email" autocomplete="username" placeholder="ten@example.com" maxlength="254" required></label>
             <label>Mật khẩu<span class="password-field"><input type="password" id="auth-password" name="password" required><button type="button" class="text-button reveal" aria-controls="auth-password" aria-pressed="false">Hiện</button></span><small id="password-hint" hidden>Dùng từ 15 đến 128 ký tự.</small></label>
+            <label id="login-code" hidden>Mã xác thực<input name="code" autocomplete="one-time-code" maxlength="24" placeholder="6 chữ số hoặc mã dự phòng" disabled></label>
+            <button type="button" class="text-button" id="forgot">Quên mật khẩu?</button>
             <button class="primary full" type="submit" id="auth-submit"></button>
           </form>
           <p class="auth-switch"><span id="switch-label"></span> <button type="button" class="text-button" id="auth-switch"></button></p>
@@ -50,6 +52,7 @@
           <button data-view="profile" class="nav-button"><span aria-hidden="true">◎</span>Hồ sơ cá nhân</button>
           <button data-view="sessions" class="nav-button"><span aria-hidden="true">▣</span>Phiên đăng nhập</button>
           <button data-view="activity" class="nav-button"><span aria-hidden="true">◷</span>Lịch sử bảo mật</button>
+          <button data-view="twofactor" class="nav-button"><span aria-hidden="true">◉</span>Xác thực hai lớp</button>
           <button data-view="password" class="nav-button"><span aria-hidden="true">◇</span>Đổi mật khẩu</button>
           <a class="nav-button" href="/orders"><span aria-hidden="true">▤</span>Đơn hàng của tôi</a>
           <a class="nav-button" href="/"><span aria-hidden="true">◈</span>Về cửa hàng</a>
@@ -194,6 +197,26 @@
     </form>
   </template>
 
+  <template id="twofactor-template">
+    <div class="page-heading"><h1 tabindex="-1">Xác thực hai lớp</h1><p class="muted">Dùng Google Authenticator để xác nhận mỗi lần đăng nhập.</p></div>
+    <form class="panel settings" id="factor-form" method="post">
+      <strong id="factor-status" role="status">Đang kiểm tra…</strong>
+      <label>Mật khẩu hiện tại<input type="password" name="password" autocomplete="current-password" required></label>
+      <section id="pair-device" hidden>
+        <p>Mở Google Authenticator, nhấn + và quét mã QR này trong 10 phút. Giữ kín mã và khóa thiết lập.</p>
+        <img id="pair-qr" width="240" height="240" alt="Mã QR để thêm Lzon Poke">
+        <details><summary>Nhập khóa thủ công</summary><code id="pair-key"></code></details>
+      </section>
+      <label hidden>Mã xác thực<input name="code" autocomplete="one-time-code" maxlength="24" disabled required></label>
+      <button class="primary" type="submit" disabled>Thiết lập Google Authenticator</button>
+    </form>
+    <section class="panel settings" id="backup" hidden>
+      <h2>Lưu mã dự phòng</h2>
+      <p>Mỗi mã dùng được một lần thay cho mã trên điện thoại. Hãy lưu ở nơi riêng tư. Bạn sẽ không xem lại được các mã này.</p>
+      <pre id="backup-list"></pre>
+      <button class="secondary" id="backup-done">Tôi đã lưu các mã</button>
+    </section>
+  </template>
   <template id="password-template">
     <div class="page-heading"><h1 tabindex="-1">Đổi mật khẩu</h1><p class="muted">Sau khi lưu, bạn sẽ cần đăng nhập lại trên các thiết bị.</p></div>
     <form class="panel settings" id="password-form" method="post">

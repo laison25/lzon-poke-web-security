@@ -2,7 +2,10 @@ import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { timingSafeEqual } from 'node:crypto';
-import { images, initializeShop, shopRoutes } from './shop.mjs';
+import { accountSecurity, authConfig } from './account-security.mjs';
+import { orderMonitor } from './monitor.mjs';
+import { imageRoutes } from './images.mjs';
+import { initializeShop, shopRoutes } from './shop.mjs';
 import { digest, hashPassword, normalizeEmail, normalizeName, randomToken,
   validEmail, validName, validPassword, verifyPassword } from './store.mjs';
 import { openDatabase, writeAudit } from './db.mjs';
@@ -14,6 +17,7 @@ const assets = new Map([
   ['/account', ['index.html', 'text/html']],
   ...['/', '/product', '/cart', '/checkout', '/orders', '/order', '/wishlist', '/shop-admin'].map((path) => [path, ['shop.html', 'text/html']]),
   ['/shop.css', ['shop.css', 'text/css']],
+  ['/admin.js', ['admin.js', 'text/javascript']],
   ['/shop.js', ['shop.js', 'text/javascript']],
   ['/support.js', ['support.js', 'text/javascript']],
   ['/insights.js', ['insights.js', 'text/javascript']],
@@ -21,11 +25,11 @@ const assets = new Map([
   ['/app.js', ['app.js', 'text/javascript']],
   ['/dom-text.js', ['dom-text.js', 'text/javascript']],
 ].map(([url, [file, type]]) => [url, [type, readFileSync(new URL(`./public/${file}`, import.meta.url))]]));
-for (const image of [...images, 'logo.webp', 'main-banner.jpg', 'login-lzon-poke.webp', 'login-lzon-poke-portrait.webp']) {
+for (const image of ['logo.webp', 'main-banner.jpg', 'login-lzon-poke.webp', 'login-lzon-poke-portrait.webp']) {
   assets.set(`/shop-images/${image}`, [image.endsWith('.webp') ? 'image/webp' : 'image/jpeg',
     readFileSync(new URL(`./public/shop-images/${image}`, import.meta.url))]);
 }
-const publicRoutes = new Set(['/api/register', '/api/login', '/api/shop/products', '/api/shop/product', '/api/shop/quote', '/api/shop/support']);
+const publicRoutes = new Set(['/api/images', '/api/forgot-password', '/api/reset-password', '/api/register', '/api/login', '/api/shop/products', '/api/shop/product', '/api/shop/quote', '/api/shop/support']);
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -76,7 +80,7 @@ function browserName(agent = '') {
 
 const sessionReference = (storedId) => digest(`session-reference:${storedId}`);
 
-export async function createApp({ db, origin, diagnostics = true, gemini = {} }) {
+export async function createApp({ db, origin, diagnostics = true, gemini = {}, auth = {} }) {
   await initializeShop(db);
   const expectedUrl = new URL(origin);
   const secureCookie = expectedUrl.protocol === 'https:';
@@ -90,7 +94,11 @@ export async function createApp({ db, origin, diagnostics = true, gemini = {} })
   const cleanup = setInterval(async () => {
     const now = Date.now();
     attempts.prune();
-    try { await db.run('DELETE FROM sessions WHERE expires_at <= ?', now); }
+    try {
+      await db.run('DELETE FROM sessions WHERE expires_at <= ?', now);
+      await db.run('DELETE FROM password_resets WHERE expires_at <= ?', now);
+      await db.run('DELETE FROM authenticators WHERE enabled = 0 AND expires_at <= ?', now);
+    }
     catch (error) { console.error('Session cleanup failed', error.code || error.name); }
   }, 60_000).unref();
 
@@ -110,8 +118,14 @@ export async function createApp({ db, origin, diagnostics = true, gemini = {} })
     }
   }
 
+  const deps = { origin: expectedUrl.origin, fail, readJson, requireSession, limit, passwordWork, auth };
+  const security = accountSecurity(db, auth, deps);
+  const monitor = orderMonitor(db, deps);
   const routes = new Map([
-    ...shopRoutes(db, { fail, readJson, requireSession, limit, gemini }),
+    ...security.routes,
+    ...monitor.routes,
+    ...imageRoutes(db, deps),
+    ...shopRoutes(db, { ...deps, gemini, publishOrder: monitor.publishOrder }),
     ['POST /api/register', async ({ req }) => {
       limit(`register:${req.socket.remoteAddress}`, 24);
       const body = await readJson(req);
@@ -145,12 +159,19 @@ export async function createApp({ db, origin, diagnostics = true, gemini = {} })
           await writeAudit(db, 'login_failed', null, user?.email);
           return false;
         }
+        const second = await security.verifyLogin(user, body.code);
+        if (second !== true) return second;
         if (sessionId) await db.run('DELETE FROM sessions WHERE id = ?', sessionId);
         await db.run('INSERT INTO sessions (id, user_id, csrf_token, expires_at, browser) VALUES (?, ?, ?, ?, ?)', digest(token), user.id, randomToken(), Date.now() + sessionLifetime, browserName(req.headers['user-agent']));
         await writeAudit(db, 'login', user.email, user.email);
         return true;
       });
-      if (!allowed) fail(401, 'Email hoặc mật khẩu không đúng, hoặc tài khoản đã bị khóa.');
+      if (!allowed) fail(401, 'Thông tin đăng nhập hoặc mã xác thực không đúng, hoặc tài khoản đã bị khóa.');
+      if (allowed === 'challenge') {
+        releaseAccount();
+        releaseTransport();
+        return { requiresOtp: true };
+      }
       // Successful requests do not consume the failed-attempt allowance.
       releaseAccount();
       releaseTransport();
@@ -216,6 +237,7 @@ export async function createApp({ db, origin, diagnostics = true, gemini = {} })
         const result = await db.run('UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?', nextHash, user.id, previousHash);
         if (!result.changes) fail(409, 'Mật khẩu đã thay đổi. Hãy đăng nhập lại.');
         await db.run('DELETE FROM sessions WHERE user_id = ?', user.id);
+        await db.run('DELETE FROM password_resets WHERE user_id = ?', user.id);
         await writeAudit(db, 'password_changed', user.email, user.email);
       });
       res.setHeader('Set-Cookie', cookie('', 0));
@@ -251,6 +273,7 @@ export async function createApp({ db, origin, diagnostics = true, gemini = {} })
         if (target.role === role && target.active === Number(active)) return;
         await db.run('UPDATE users SET role = ?, active = ? WHERE id = ?', role, Number(active), id);
         await db.run('DELETE FROM sessions WHERE user_id = ?', id);
+        await db.run('DELETE FROM password_resets WHERE user_id = ?', id);
         if (target.role !== role) await writeAudit(db, role === 'admin' ? 'role_admin' : 'role_member', user.email, target.email);
         if (target.active !== Number(active)) await writeAudit(db, active ? 'account_enabled' : 'account_disabled', user.email, target.email);
       });
@@ -330,7 +353,7 @@ export async function createApp({ db, origin, diagnostics = true, gemini = {} })
 
   const server = createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
@@ -356,9 +379,10 @@ export async function createApp({ db, origin, diagnostics = true, gemini = {} })
         return;
       }
 
-      const route = routes.get(`${req.method} ${url.pathname}`);
+      const method = req.method === 'HEAD' && url.pathname === '/api/images' ? 'GET' : req.method;
+      const route = routes.get(`${method} ${url.pathname}`);
       if (!route) fail(404, 'Không tìm thấy đường dẫn.');
-      const writes = req.method !== 'GET';
+      const writes = method !== 'GET';
       if (writes && req.headers.origin !== expectedUrl.origin) fail(403, 'Nguồn yêu cầu không hợp lệ.');
       const token = req.headers.cookie?.split(';').map((part) => part.trim())
         .find((part) => part.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
@@ -372,7 +396,7 @@ export async function createApp({ db, origin, diagnostics = true, gemini = {} })
         fail(403, 'Khu vực này dành cho quản trị viên.');
       }
       const result = await route({ req, res, url, sessionId, ...session });
-      if (res.writableEnded) return;
+      if (res.headersSent) return;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.end(JSON.stringify(result));
     } catch (error) {
@@ -384,6 +408,7 @@ export async function createApp({ db, origin, diagnostics = true, gemini = {} })
     }
   });
   server.on('close', () => clearInterval(cleanup));
+  server.closeStreams = monitor.closeStreams;
   return server;
 }
 
@@ -406,9 +431,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const { port, origin } = runtimeConfig(process.env);
     const db = await openDatabase();
-    const server = await createApp({ db, origin, gemini: { key: process.env.GEMINI_API_KEY?.trim(), model: process.env.GEMINI_MODEL } });
+    const server = await createApp({ db, origin, auth: authConfig(process.env, db.engine), gemini: { key: process.env.GEMINI_API_KEY?.trim(), model: process.env.GEMINI_MODEL } });
     server.listen(port, '0.0.0.0', () => console.log(`Lzon Poke · ${origin}`));
-    process.once('SIGTERM', () => server.close(() => { void db.close(); }));
+    process.once('SIGTERM', () => { server.closeStreams(); server.close(() => { void db.close(); }); });
   } catch (error) {
     console.error('Could not start application', error instanceof ConfigError ? error.message : (error.code || error.name));
     process.exitCode = 1;
